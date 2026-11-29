@@ -356,12 +356,7 @@ func TestRASKIndependentQualificationAndPprof(t *testing.T) {
 
 	// 2. Live pprof heap profile capture (pin multiple ensembles so default 512 KiB
 	//    MemProfileRate samples all dominant Interval vs RASK allocations cleanly).
-	pprofDir := os.Getenv("RASK_PPROF_DIR")
-	if pprofDir == "" {
-		pprofDir = t.TempDir()
-	} else if err := os.MkdirAll(pprofDir, 0o755); err != nil {
-		t.Fatalf("mkdir RASK_PPROF_DIR: %v", err)
-	}
+	pprofDir := t.TempDir()
 	jOpsPprof, _, _ := genRandomJournalReplayOps(4096)
 	const ensembleCopies = 64
 

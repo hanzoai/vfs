@@ -10,11 +10,11 @@ Closes #131. Independent qualification of PR #129 (`RaskRunIndex` in `rask.go`, 
 
 ```sh
 # 1. Differential parity, structural vs. RSS/heap qualification, pprof capture, and crossover sweep
-RASK_PPROF_DIR=/tmp/rask_pprof go test -v -race -count=1 -run "TestRASKIndependentQualificationAndPprof|TestRASKBenchmarkSmoke" .
+go test -v -race -count=1 -run "TestRASKIndependentQualificationAndPprof|TestRASKBenchmarkSmoke" .
 
-# 2. Inspect captured live pprof heap profiles
-go tool pprof -top -inuse_space /tmp/rask_pprof/baseline_heap.pb.gz
-go tool pprof -top -inuse_space /tmp/rask_pprof/rask_heap.pb.gz
+# 2. Capture and inspect live pprof heap profiles via standard go test flags
+go test -run=^$ -bench=BenchmarkRASKQualification -memprofile=/tmp/rask_heap.pb.gz -count=1 .
+go tool pprof -top -inuse_space /tmp/rask_heap.pb.gz
 
 # 3. 5-run reproducible Go microbenchmark suite
 go test -run=^$ -bench=BenchmarkRASKQualification -benchmem -count=5 .
