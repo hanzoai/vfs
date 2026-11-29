@@ -72,7 +72,13 @@ Live retained index memory drops from **`4,977.37 kB`** (`BaselineRunSlice.Inser
 
 ## 4. Empirical Crossover Analysis (`N = 8..8192`)
 
-Measured in `TestRASKIndependentQualificationAndPprof` across batch-averaged (`MeasureBatch*`) random clustered writes+punches and sequential appends:
+The memory columns are measured in `TestRASKIndependentQualificationAndPprof`, which gates on them: the structural and heap-allocation crossovers are the same on every run and must fall at or below `raskVoidPromoteThreshold`. The build-time columns are measured by `BenchmarkRASKRandomBuildCrossover`, which times each `N` with the benchmark harness and reports as `crossover_N` the smallest `N` from which RASK builds faster at that `N` and every larger one, beside `promote_threshold_N`. It does not fail: a build time depends on the machine and on its load, and the same sweep timed once per `N` in the test moved the crossover from `512` to `768` or `1,024` on a loaded runner. To measure it:
+
+```bash
+go test -run '^$' -bench BenchmarkRASKRandomBuildCrossover -count 5 .
+```
+
+Batch-averaged (`MeasureBatch*`) random clustered writes+punches and sequential appends:
 
 | `N` (ops) | Coalesced Runs | Struct `B/run` (Intervals vs. RASK) | `HeapAlloc`/index (Intervals vs. RASK) | Random Build (`Intervals` vs. `RASK`) | Sequential Build (`Intervals` vs. `RASK`) | Regime Winner |
 |---:|---:|---:|---:|---:|---:|---|
@@ -83,7 +89,7 @@ Measured in `TestRASKIndependentQualificationAndPprof` across batch-averaged (`M
 | `128` | `153` | `26.93` vs. `18.56` | `4,129 B` vs. `2,857 B` | `0.036 ms` vs. `0.052 ms` | `0.0126 ms` vs. `0.0309 ms` | **`raskVoidDemoteThreshold = 128`** (safe speed hysteresis) |
 | `256` | `307` | `26.76` vs. `20.61` | `8,225 B` vs. `6,345 B` | `0.115 ms` vs. `0.139 ms` | `0.0124 ms` vs. `0.0693 ms` | Transitions near random parity |
 | `384` | `460` | `17.86` vs. `20.30` | `8,224 B` vs. `9,352 B` | `0.212 ms` vs. `0.246 ms` | `0.0247 ms` vs. `0.1038 ms` | Slice growth boundary |
-| **`512`** | `614` | `22.14` vs. **`19.06`** | `13,600 B` vs. **`11,720 B`** | `0.323 ms` vs. **`0.275 ms`** | `0.0248 ms` vs. `0.1521 ms` | **Throughput + heap crossover (`raskVoidPromoteThreshold = 512`)** |
+| **`512`** | `614` | `22.14` vs. **`19.06`** | `13,600 B` vs. **`11,720 B`** | `0.323 ms` vs. **`0.275 ms`** | `0.0248 ms` vs. `0.1521 ms` | **`raskVoidPromoteThreshold = 512`**; throughput crossover in this run (machine-dependent, see `BenchmarkRASKRandomBuildCrossover`) |
 | `1,024` | `1,228` | `16.70` vs. `19.28` | `20,512 B` vs. `23,688 B` | `1.009 ms` vs. `0.955 ms` | `0.0634 ms` vs. `0.3278 ms` | RASK faster random mutation |
 | `2,048` | `2,457` | `16.68` vs. `19.74` | `40,992 B` vs. `48,520 B` | `3.891 ms` vs. **`1.290 ms`** | `0.1136 ms` vs. `0.6296 ms` | `3.0x` random speedup on RASK |
 | `4,096` | `4,915` | `16.67` vs. `19.45` | `81,966 B` vs. `95,638 B` | `14.890 ms` vs. **`2.429 ms`** | `0.2997 ms` vs. `1.3746 ms` | `6.1x` random speedup on RASK |
@@ -91,7 +97,7 @@ Measured in `TestRASKIndependentQualificationAndPprof` across batch-averaged (`M
 
 ### Adaptive Threshold Qualification (`file.go`)
 
-- **`raskVoidPromoteThreshold = 512` (QUALIFIED):** Matches the exact empirical random-mutation throughput crossover (`N = 512`, `0.275 ms` vs. `0.323 ms`) while avoiding B+tree leaf/internal allocation overhead for small layers (`N < 512`), where flat `[]run` binary search stays inside L1/L2 cache and avoids slice-doubling waste misses.
+- **`raskVoidPromoteThreshold = 512`:** In the run recorded in the table above, it matched the random-mutation build-time crossover (`N = 512`, `0.275 ms` vs. `0.323 ms`). That crossover depends on the machine: `BenchmarkRASKRandomBuildCrossover` measured it between `N = 512` and `N = 2,048` from one run to the next on a 4-core container, so it is reported by the benchmark, not asserted. The threshold also avoids B+tree leaf/internal allocation overhead for small layers (`N < 512`), where flat `[]run` binary search stays inside L1/L2 cache and avoids slice-doubling waste misses.
 - **`raskVoidDemoteThreshold = 128` (QUALIFIED):** Provides a `4x` hysteresis band below promotion so repeated truncate+re-punch workloads around `512` runs do not thrash conversions, while cleanly returning sub-`128`-run layers back to contiguous L1-resident slices.
 - **Documented Negative / Trade-off Regimes:**
   1. Pure `Sequential_Append` remains `2.5x–6x` faster on `BaselineRunSlice` across all tested `N` (`append` `O(1)` amortized vs. B+tree descent).

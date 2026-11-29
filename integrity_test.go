@@ -130,13 +130,20 @@ func TestVerifyReadsWhatTheCheapChecksDoNot(t *testing.T) {
 	if got := readAll(t, ro, small.ID); !bytes.Equal(got, content(4, 8<<10)) {
 		t.Fatal("the file held in a shard changed with a pack")
 	}
+	// The whole file is read: where the flipped byte lies in it depends on the Volume's chunk
+	// boundaries, which its seed draws, so its first 4 KiB come out of the damaged chunk only
+	// some of the time.
+	in, err := ro.Stat(ctx, big.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f, err := ro.Open(ctx, big.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if _, err := f.ReadAt(ctx, make([]byte, 4096), 0); err == nil || errors.Is(err, io.EOF) {
-		t.Fatalf("reading a chunk out of a corrupted pack: %v, want an error", err)
+	if _, err := f.ReadAt(ctx, make([]byte, in.Size), 0); err == nil || errors.Is(err, io.EOF) {
+		t.Fatalf("reading a file out of a corrupted pack: %v, want an error", err)
 	}
 }
 
