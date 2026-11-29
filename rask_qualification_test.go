@@ -452,23 +452,34 @@ var raskCrossoverNs = []int{8, 16, 32, 64, 128, 256, 384, 512, 768, 1024, 2048, 
 // reports the smallest N from which RASK built faster from random operations, at that N and at
 // every larger one, as crossover_N (0 if it never stays ahead), beside
 // the promote threshold file.go uses as promote_threshold_N. Each side's time is the fastest of
-// its full-length runs, so -count n makes one crossover_N from the best of n runs of each (and
-// prints it n times), not n samples. It is the measure of the throughput
+// its full-length runs (see best), so -count n makes one crossover_N from the best of n runs of
+// each, and prints it n times: it is not n samples. It is the measure of the throughput
 // claim behind raskVoidPromoteThreshold; it reports and does not fail, since the answer depends
 // on the machine and on its load:
 //
 //	go test -run '^$' -bench BenchmarkRASKRandomBuildCrossover -count 5 .
 func BenchmarkRASKRandomBuildCrossover(b *testing.B) {
-	// timing is one side's time per build: from its largest run, and of the runs about as large
-	// (the last run of each repetition under -count) the fastest. A short calibration run is
-	// superseded, since a handful of builds is too few to time.
-	type timing struct {
-		n int
-		d time.Duration
-	}
-	type pair struct{ base, rask timing }
+	// runs are one side's timed runs at one N: how long each took in all, and per build.
+	type timed struct{ total, perOp time.Duration }
+	type pair struct{ base, rask []timed }
 	rand := map[int]*pair{}
-	timed := func(ops []raskOp, rask bool, into *timing) func(*testing.B) {
+	// best is a side's time per build: the fastest of its full-length runs, those that took at
+	// least half as long as its longest. A calibration run is shorter (a time-based benchtime
+	// makes every repetition's last run about as long), so -count n gives the best of n.
+	best := func(runs []timed) time.Duration {
+		var longest time.Duration
+		for _, r := range runs {
+			longest = max(longest, r.total)
+		}
+		var d time.Duration
+		for _, r := range runs {
+			if 2*r.total >= longest && (d == 0 || r.perOp < d) {
+				d = r.perOp
+			}
+		}
+		return d
+	}
+	timer := func(ops []raskOp, rask bool, into *[]timed) func(*testing.B) {
 		return func(b *testing.B) {
 			b.ReportAllocs()
 			start := time.Now()
@@ -479,14 +490,9 @@ func BenchmarkRASKRandomBuildCrossover(b *testing.B) {
 					raskBenchSink ^= uint64(applyOpsBaseline(ops).Len())
 				}
 			}
-			if into == nil {
-				return
-			}
-			d := time.Since(start) / time.Duration(b.N)
-			switch {
-			case b.N*10 < into.n*9: // a calibration run, smaller than one already timed
-			case b.N*9 > into.n*10 || d < into.d:
-				*into = timing{b.N, d}
+			if into != nil {
+				total := time.Since(start)
+				*into = append(*into, timed{total, total / time.Duration(b.N)})
 			}
 		}
 	}
@@ -495,15 +501,15 @@ func BenchmarkRASKRandomBuildCrossover(b *testing.B) {
 		seqOps, _, _ := genStridedOps(n, 64<<10, 4096)
 		p := &pair{}
 		rand[n] = p
-		b.Run(fmt.Sprintf("N=%d/Intervals/RandBuild", n), timed(randOps, false, &p.base))
-		b.Run(fmt.Sprintf("N=%d/RASK/RandBuild", n), timed(randOps, true, &p.rask))
-		b.Run(fmt.Sprintf("N=%d/Intervals/SeqBuild", n), timed(seqOps, false, nil))
-		b.Run(fmt.Sprintf("N=%d/RASK/SeqBuild", n), timed(seqOps, true, nil))
+		b.Run(fmt.Sprintf("N=%d/Intervals/RandBuild", n), timer(randOps, false, &p.base))
+		b.Run(fmt.Sprintf("N=%d/RASK/RandBuild", n), timer(randOps, true, &p.rask))
+		b.Run(fmt.Sprintf("N=%d/Intervals/SeqBuild", n), timer(seqOps, false, nil))
+		b.Run(fmt.Sprintf("N=%d/RASK/SeqBuild", n), timer(seqOps, true, nil))
 	}
 	b.Run("crossover", func(b *testing.B) {
 		for _, n := range raskCrossoverNs {
-			if rand[n].base.n == 0 || rand[n].rask.n == 0 {
-				b.Skip("crossover summarises the RandBuild sub-benchmarks, which -bench did not select")
+			if len(rand[n].base) == 0 || len(rand[n].rask) == 0 {
+				b.Skip("crossover summarises the RandBuild sub-benchmarks, and -bench did not select all of them")
 			}
 		}
 		// The crossover is the smallest N from which RASK built faster at that N and at every
@@ -511,7 +517,7 @@ func BenchmarkRASKRandomBuildCrossover(b *testing.B) {
 		first := 0
 		for i := len(raskCrossoverNs) - 1; i >= 0; i-- {
 			n := raskCrossoverNs[i]
-			if p := rand[n]; p.rask.d >= p.base.d {
+			if p := rand[n]; best(p.rask) >= best(p.base) {
 				break
 			}
 			first = n
