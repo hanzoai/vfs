@@ -1997,7 +1997,7 @@ func runRealJournalReplayWorkload(
 	}
 	defer ro.Close()
 
-	led, err := ro.openLedger(1, ro.head.Journal)
+	led, err := ro.openLedger(ro.journalOf(1), 1, ro.head.Journal)
 	if err != nil {
 		return RASKWorkloadResult{}, RASKJournalReplayMetadata{}, err
 	}

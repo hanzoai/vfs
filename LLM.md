@@ -157,6 +157,11 @@ Older notes that still hold:
   (`journalPlaces`, `lineage`, `keyAAD`): a copy keeps the Volume's id, and without the place
   in the name the Round one place recorded found the journal of that Round at the other and
   replayed its unpublished changes into the wrong place (`TestACopyDoesNotReplayTheOriginalsJournal`).
+  A journal of the build before (`<id>/r<round>`, `legacyJournalOf`) is read, never written: when
+  the place's own journal of the recorded Round is absent, Attach replays that one, so a node
+  upgraded with unpublished changes keeps them (`TestAJournalOfTheBuildBeforeIsReplayed`, from
+  `testdata/legacy-journal.tar.gz`, written by that build). A rollback to that build does not
+  read the new names: commit before downgrading.
 * A moved Volume is `vfs reseal --backend NEW --round N [--from OLD]` after copying its
   objects; it can be repeated at a higher round, and `--from` can be left out
   (SPECIFICATION 5.4 says what that trusts). The copy is always checked (the root shard

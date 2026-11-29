@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"github.com/hanzoai/vfs/pkg/backend"
 )
@@ -22,7 +23,9 @@ import (
 // only after it held. Only the objects the Head reaches are copied, byte for byte, as the
 // ciphertext they are: Copy never sees a plaintext byte outside the Cipher and never writes a
 // key, so a copy holds nothing a holder of the store can read. Extension objects (ext/, kept
-// beside the tree and outside the Head) are copied as they are when Copy lists them.
+// beside the tree and outside the Head) are copied as they are when Copy lists them, each
+// after it opened as this Volume's, under its name and key; one the destination holds with
+// other bytes is refused, as a shard or pack is.
 //
 // The Head is written last, after the copy was read back from dst and verified there like the
 // source, sealed to dst's place and created at Round 0 only if dst holds no Volume. So:
@@ -36,7 +39,8 @@ import (
 //
 // The copy has the Volume's id, so it opens only under the Cipher of the source (keys are
 // the caller's: see Provider), and its journals on a node are its own, apart from those of
-// the source (journalPlaces). dst must be another place than src.
+// the source (journalPlaces). dst must be another place than src, and neither may hold the
+// other.
 func Copy(ctx context.Context, src Config, dst backend.Backend) (*CopyReport, error) {
 	if dst == nil {
 		return nil, fmt.Errorf("%w: Copy needs a destination", fs.ErrInvalid)
@@ -46,10 +50,10 @@ func Copy(ctx context.Context, src Config, dst backend.Backend) (*CopyReport, er
 	if err != nil {
 		return nil, err
 	}
-	defer v.Close()
+	defer v.stop() // the backends are the caller's: Copy closes neither
 	here := dst.String()
-	if here == v.place {
-		return nil, fmt.Errorf("%w: Copy to the place it reads, %s", fs.ErrInvalid, here)
+	if nested(here, v.place) {
+		return nil, fmt.Errorf("%w: Copy between %s and %s, one of which holds the other", fs.ErrInvalid, v.place, here)
 	}
 	if err := noVolumeAt(ctx, dst); err != nil {
 		return nil, err
@@ -142,8 +146,16 @@ func keepOnce(ctx context.Context, dst backend.Backend, key string, b []byte) (i
 	return 0, err
 }
 
-// copyExt copies the extension objects as they are now. They are sealed to the Volume and to
-// their name, not to a place, so they open at the copy as they did here; each is read back.
+// nested reports whether two places are one, or one is inside the other: a copy into its own
+// ext/ space, say, which would then be listed and copied again.
+func nested(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// copyExt copies the extension objects as they are now. They are sealed to the Volume, their
+// name and their key in the store, not to a place, so each is opened here before it is copied
+// and opens at the copy as it did here. They are written as shards and packs are, only where
+// dst holds nothing or the same bytes, so a Copy refused at the end replaces nothing.
 func (v *Volume) copyExt(ctx context.Context, dst backend.Backend, r *CopyReport) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // ends the listing if a copy fails
@@ -156,7 +168,15 @@ func (v *Volume) copyExt(ctx context.Context, dst backend.Backend, r *CopyReport
 		if err != nil {
 			return fmt.Errorf("vfs: copy %s: %w", o.Key, err)
 		}
-		if err := dst.Put(ctx, o.Key, b); err != nil {
+		name, rest, ok := strings.Cut(strings.TrimPrefix(o.Key, "ext/"), "/")
+		if !ok || validExtName(name) != nil {
+			return fmt.Errorf("%w: %s is not an extension object", ErrCorrupt, o.Key)
+		}
+		if _, err := unseal(v.c, extAAD(v.id, name, rest), b); err != nil {
+			return fmt.Errorf("%w: %s does not open: %v", ErrCorrupt, o.Key, err)
+		}
+		n, err := keepOnce(ctx, dst, o.Key, b)
+		if err != nil {
 			return fmt.Errorf("vfs: copy %s: %w", o.Key, err)
 		}
 		back, _, err := dst.Get(ctx, o.Key, maxExtSealed)
@@ -168,6 +188,7 @@ func (v *Volume) copyExt(ctx context.Context, dst backend.Backend, r *CopyReport
 		}
 		r.Ext++
 		r.Objects++
+		r.Kept += n
 		r.Bytes += int64(len(b))
 	}
 	return <-errs

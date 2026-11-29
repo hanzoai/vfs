@@ -604,7 +604,9 @@ The integration change does the following.
    measurement.
 10. **A directory per volume, place and fencing round**, whose lineage is the volume,
     the place and the round. The place is there because a copy of a volume keeps its id:
-    two places holding one volume on one node keep apart journals. Never restore a journal directory from a backup, never copy one
+    two places holding one volume on one node keep apart journals. A directory of the
+    build before (`<id>/r<round>`, bound to the volume and round only) is still replayed when
+    the place's own is absent, and is never written. Never restore a journal directory from a backup, never copy one
     between nodes, and never reuse one for another history: a restored directory
     opens under its lineage and a Head at or below its last record and replays an
     older timeline with no sign that records are missing. If a node's disk is lost or doubtful, delete the

@@ -85,10 +85,12 @@ func (v *Volume) verify(ctx context.Context, opts VerifyOptions, keep func(key s
 		if err != nil {
 			return fail(Fault{Kind: ShardShape, Key: key, Err: err})
 		}
-		if keep != nil {
-			if err := keep(key, sealed); err != nil {
-				return err
+		// A shard is kept after what it holds was read: its children, or its records.
+		kept := func() error {
+			if keep == nil {
+				return nil
 			}
+			return keep(key, sealed)
 		}
 		if n.level > 0 {
 			for _, val := range n.vals {
@@ -98,7 +100,7 @@ func (v *Volume) verify(ctx context.Context, opts VerifyOptions, keep func(key s
 					return err
 				}
 			}
-			return nil
+			return kept()
 		}
 		for i, k := range n.keys {
 			switch {
@@ -116,7 +118,7 @@ func (v *Volume) verify(ctx context.Context, opts VerifyOptions, keep func(key s
 				jobs = append(jobs, job{id, w})
 			}
 		}
-		return nil
+		return kept()
 	}
 	if err := walk(v.root); err != nil {
 		// A Fault is a verdict on the bytes and belongs in the report. Anything else -- a

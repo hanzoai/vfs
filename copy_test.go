@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -127,8 +128,11 @@ func TestCopyHoldsNoPlaintextAndNoKey(t *testing.T) {
 				t.Fatalf("%s holds %q", k, s[:8])
 			}
 		}
-		if _, ok := be.Dump()[k]; !ok {
-			t.Fatalf("the copy holds %s, which the source does not", k)
+		if k == "head" {
+			continue // sealed to the copy's place
+		}
+		if !bytes.Equal(be.Dump()[k], b) {
+			t.Fatalf("the copy holds %s, and not as the source holds it", k)
 		}
 	}
 	if _, err := vfs.Open(ctx, cfg(bk, vfs.Hybrid(newKey(t)), 0)); err == nil {
@@ -263,5 +267,126 @@ func TestCopyVerifiesWhatTheDestinationKept(t *testing.T) {
 	}
 	if _, ok := dst.Dump()["head"]; ok {
 		t.Fatal("a Head names a copy the store did not keep")
+	}
+}
+
+// An extension object that does not open as the Volume's is refused, as a pack or shard is.
+func TestCopyRefusesADamagedExtensionObject(t *testing.T) {
+	src, c, v, _ := copyPopulate(t)
+	key, err := v.ExtKey("index", []byte("embeddings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := append([]byte(nil), src.Dump()[key]...)
+	b[len(b)/2] ^= 1
+	if err := src.Put(ctx, key, b); err != nil {
+		t.Fatal(err)
+	}
+	dst := storetest.NewMem()
+	if _, err := vfs.Copy(ctx, cfg(src, c, 0), dst); !errors.Is(err, vfs.ErrCorrupt) {
+		t.Fatalf("a Copy of a damaged extension object: %v", err)
+	}
+	if _, ok := dst.Dump()["head"]; ok {
+		t.Fatal("a Head names a copy with a damaged extension object")
+	}
+}
+
+// A damaged shard is refused and no Head is written. Every shard is damaged, so the ones the
+// Head reaches are (the store also holds shards of earlier commits, which a Copy does not read).
+func TestCopyRefusesADamagedShard(t *testing.T) {
+	src, c, _, _ := copyPopulate(t)
+	for k, b := range src.Dump() {
+		if strings.HasPrefix(k, "meta/") {
+			b = append([]byte(nil), b...)
+			b[len(b)/2] ^= 1
+			if err := src.Put(ctx, k, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	dst := storetest.NewMem()
+	if _, err := vfs.Copy(ctx, cfg(src, c, 0), dst); !errors.Is(err, vfs.ErrCorrupt) {
+		t.Fatalf("a Copy of a damaged shard: %v", err)
+	}
+	if _, ok := dst.Dump()["head"]; ok {
+		t.Fatal("a Head names a copy with a damaged shard")
+	}
+}
+
+// Two Copies race to one place: an old backup, and the workspace as it is now. The one that
+// writes its Head first wins, and the other is refused without replacing anything it holds,
+// extension objects included.
+func TestCopyThatLosesTheRaceReplacesNothing(t *testing.T) {
+	src, c, v, _ := copyPopulate(t)
+	old := storetest.NewMem()
+	if _, err := vfs.Copy(ctx, cfg(src, c, 0), old); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.PutExt(ctx, "index", []byte("embeddings"), []byte("NEW")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, v, vfs.RootInode, "newer", []byte("newer"))
+	flush(t, v)
+
+	dst := storetest.NewMem()
+	var raced bool
+	slow := &storetest.Hook{Backend: dst, Before: func(op, key string) error {
+		if !raced && op == "putabsent" {
+			raced = true // the live workspace's Copy lands while the backup's is under way
+			if _, err := vfs.Copy(ctx, cfg(src, c, 0), dst); err != nil {
+				t.Errorf("the winning Copy: %v", err)
+			}
+		}
+		return nil
+	}}
+	if _, err := vfs.Copy(ctx, cfg(old, c, 0), slow); err == nil {
+		t.Fatal("the Copy that lost the race succeeded")
+	}
+	won := dst.Dump()["head"]
+	if len(won) == 0 {
+		t.Fatal("the winning Copy wrote no Head")
+	}
+	ro := reopen(t, dst, c)
+	if got, err := ro.GetExt(ctx, "index", []byte("embeddings")); err != nil || string(got) != "NEW" {
+		t.Fatalf("the losing Copy replaced the winner's extension object: %q %v", got, err)
+	}
+	mustLookup(t, ro, "newer")
+}
+
+// A Copy into the place it reads, or into a place inside it, is refused.
+func TestCopyRefusesANestedPlace(t *testing.T) {
+	dir := t.TempDir()
+	be := reopenBackendTB(t, dir)
+	c := vfsAge(t)
+	if err := vfs.Create(ctx, cfg(be, c, 0)); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{filepath.Join(dir, "ext", "bk"), filepath.Join(dir, "backup")} {
+		if _, err := vfs.Copy(ctx, cfg(be, c, 0), reopenBackendTB(t, in)); !errors.Is(err, fs.ErrInvalid) {
+			t.Fatalf("a Copy into %s: %v", in, err)
+		}
+	}
+	if _, err := vfs.Copy(ctx, cfg(reopenBackendTB(t, filepath.Join(dir, "ext")), c, 0), be); err == nil {
+		t.Fatal("a Copy from inside the destination succeeded")
+	}
+}
+
+// closeCount counts the Closes of a store.
+type closeCount struct {
+	*storetest.Mem
+	n int
+}
+
+func (c *closeCount) Close() error { c.n++; return nil }
+
+// The stores are the caller's: Copy closes neither.
+func TestCopyClosesNoStore(t *testing.T) {
+	mem, c, _, _ := copyPopulate(t)
+	src, dst := &closeCount{Mem: mem}, &closeCount{Mem: storetest.NewMem()}
+	if _, err := vfs.Copy(ctx, cfg(src, c, 0), dst); err != nil {
+		t.Fatal(err)
+	}
+	if src.n != 0 || dst.n != 0 {
+		t.Fatalf("Copy closed the source %d times and the destination %d times", src.n, dst.n)
 	}
 }
