@@ -460,20 +460,24 @@ var raskCrossoverNs = []int{8, 16, 32, 64, 128, 256, 384, 512, 768, 1024, 2048, 
 //	go test -run '^$' -bench BenchmarkRASKRandomBuildCrossover -count 5 .
 func BenchmarkRASKRandomBuildCrossover(b *testing.B) {
 	// runs are one side's timed runs at one N: how long each took in all, and per build.
-	type timed struct{ total, perOp time.Duration }
+	type timed struct {
+		n     int
+		perOp time.Duration
+	}
 	type pair struct{ base, rask []timed }
 	rand := map[int]*pair{}
-	// best is a side's time per build: the fastest of its full-length runs, those that took at
-	// least half as long as its longest. A calibration run is shorter (a time-based benchtime
-	// makes every repetition's last run about as long), so -count n gives the best of n.
+	// best is a side's time per build: the fastest of its full-length runs, those of at least
+	// half as many builds as its largest. A calibration run has fewer builds, and the count of
+	// a run is fixed before it starts, so a run the machine stalled is slower but never longer
+	// by count: -count n gives the best of n, whatever one repetition met.
 	best := func(runs []timed) time.Duration {
-		var longest time.Duration
+		largest := 0
 		for _, r := range runs {
-			longest = max(longest, r.total)
+			largest = max(largest, r.n)
 		}
 		var d time.Duration
 		for _, r := range runs {
-			if 2*r.total >= longest && (d == 0 || r.perOp < d) {
+			if 2*r.n >= largest && (d == 0 || r.perOp < d) {
 				d = r.perOp
 			}
 		}
@@ -491,8 +495,7 @@ func BenchmarkRASKRandomBuildCrossover(b *testing.B) {
 				}
 			}
 			if into != nil {
-				total := time.Since(start)
-				*into = append(*into, timed{total, total / time.Duration(b.N)})
+				*into = append(*into, timed{b.N, time.Since(start) / time.Duration(b.N)})
 			}
 		}
 	}
