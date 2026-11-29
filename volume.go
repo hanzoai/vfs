@@ -380,6 +380,14 @@ func Attach(ctx context.Context, cfg Config) (*Volume, error) {
 	v.round = cfg.Round
 	if err := v.mount(ctx, recorded); err != nil {
 		v.stop()
+		// A later claim may have landed between this one and its journal: its owner, on this
+		// node, replays the journal of this Round and holds the directory while it does. Then
+		// this claim was fenced while it started, and is told so as any claim that lost is.
+		if errors.Is(err, journal.ErrLocked) {
+			if now, rerr := v.fence.Round(context.WithoutCancel(ctx), headKey); rerr == nil && now > cfg.Round {
+				return nil, fmt.Errorf("%w: round %d was claimed while round %d started (%w)", ErrStaleRound, now, cfg.Round, err)
+			}
+		}
 		return nil, err
 	}
 	return v, nil
