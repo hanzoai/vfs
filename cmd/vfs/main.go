@@ -353,6 +353,42 @@ a higher --round.`,
 	reseal.Flags().StringVar(&from, "from", "", "the URL the Volume was last used at")
 	reseal.Flags().BoolVar(&verify, "verify", false, "read every shard the Head reaches and check every pack it needs is there")
 
+	var to string
+	copyCmd := &cobra.Command{
+		Use:   "copy",
+		Short: "Copy the Volume at --backend to --to: a backup, or a restore of one",
+		Long: `Copy makes a whole Volume at --to from the Head committed at --backend, which it opens
+read-only: a writer there goes on writing. Every object is checked before it is copied and the
+copy is read back and checked at --to before its Head is written, last. Only ciphertext moves and
+no key is written: the copy opens with the same key, read from standard input. An interrupted
+copy leaves no Volume at --to; run it again to finish. A place that holds a Volume is refused.
+A backup is a copy to another place; a restore is a copy of the backup to a new place.`,
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			if to == "" {
+				return errors.New("--to is required: where the copy is made")
+			}
+			cfg, err := config(0)
+			if err != nil {
+				return err
+			}
+			defer cfg.Backend.Close()
+			dst, err := backend.Open(ctx, to)
+			if err != nil {
+				return err
+			}
+			defer dst.Close()
+			r, err := vfs.Copy(ctx, cfg, dst)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "copied:       %s\nto:           %s\ncommit:       %d\nobjects:      %d (%d already there)\nbytes:        %d\nchunks:       %d verified at both places\nshards:       %d\nextensions:   %d\n",
+				cfg.Backend, dst, r.Seq, r.Objects, r.Kept, r.Bytes, r.Copy.Chunks, r.Copy.Shards, r.Ext)
+			return nil
+		},
+	}
+	copyCmd.Flags().StringVar(&to, "to", "", "the URL to make the copy at: file:///dir or s3://bucket/prefix?endpoint=host:port")
+
 	mountCmd := &cobra.Command{
 		Use:   "mount <mountpoint>",
 		Short: "Mount the Volume as a FUSE filesystem (needs a build with -tags fuse)",
@@ -370,7 +406,7 @@ a higher --round.`,
 	for _, c := range []*cobra.Command{put, mountCmd, reseal} {
 		c.Flags().Uint64Var(&round, "round", 0, "the Round to claim the Volume at; must exceed the last one used")
 	}
-	root.AddCommand(keygen, initCmd, put, get, ls, stats, reseal, mountCmd)
+	root.AddCommand(keygen, initCmd, put, get, ls, stats, reseal, copyCmd, mountCmd)
 	return root.ExecuteContext(ctx)
 }
 

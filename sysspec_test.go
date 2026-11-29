@@ -560,7 +560,7 @@ func TestSysSpecRealJournalFenceVolumeCrossLayerContract(t *testing.T) {
 
 	// Verify real RG4 lineage rotation on v1's actual on-disk journal directory:
 	// opening Round 1's directory under Round 2's lineage fails closed with ErrLineage.
-	r1Places := journalPlaces(j1Dir, hCommitted.ID, 1)
+	r1Places := journalPlaces(j1Dir, hCommitted.ID, be.String(), 1)
 	_ = v1.Close()
 	r1Disk, err := storetest.Disk(r1Places.dir)
 	if err != nil {
@@ -571,7 +571,7 @@ func TestSysSpecRealJournalFenceVolumeCrossLayerContract(t *testing.T) {
 		Segment:   1 << 20,
 		Disk:      r1Disk,
 		Published: hCommitted.Journal,
-		Lineage:   lineage(hCommitted.ID, 2),
+		Lineage:   lineage(hCommitted.ID, be.String(), 2),
 	}); !errors.Is(lerr, journal.ErrLineage) {
 		t.Fatalf("expected ErrLineage opening Round 1 journal dir under Round 2 lineage, got %v", lerr)
 	}

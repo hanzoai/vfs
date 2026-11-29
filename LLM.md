@@ -145,6 +145,18 @@ Older notes that still hold:
   and returns within 3 s more (`pkg/mount/stop.go`); the commit at the end (`finish`) has a
   deadline of 3 s and exits non-zero saying what was not committed. A supervisor needs a lazy unmount
   at teardown and a store-latency watchdog (SPECIFICATION 11.2).
+* A backup is `vfs.Copy` (`vfs copy --backend SRC --to DST`, `copy.go`), and so is a restore
+  (a Copy of the backup to a new place). It opens SRC read-only at its committed Head, walks it
+  with Verify (`verify` hands each object to the copier only after it held), copies only the
+  objects that Head reaches, as ciphertext, plus `ext/` as listed, reads the copy back and
+  verifies it at DST, and writes the Head last, sealed to DST at Round 0 by `fence.Create`. An
+  interrupted Copy leaves no Head (no Volume) and a repeat carries on; a DST with a Head is
+  refused (`fs.ErrExist`); damage at either end is `ErrCorrupt` and is not copied. No key
+  is written; the copy opens under the same Cipher only.
+* A journal is named by the Volume id, the place (`Backend.String()`) and the Round
+  (`journalPlaces`, `lineage`, `keyAAD`): a copy keeps the Volume's id, and without the place
+  in the name the Round one place recorded found the journal of that Round at the other and
+  replayed its unpublished changes into the wrong place (`TestACopyDoesNotReplayTheOriginalsJournal`).
 * A moved Volume is `vfs reseal --backend NEW --round N [--from OLD]` after copying its
   objects; it can be repeated at a higher round, and `--from` can be left out
   (SPECIFICATION 5.4 says what that trusts). The copy is always checked (the root shard
@@ -256,11 +268,12 @@ vfs/
 ├── rename.go attr.go        # Rename and its flags; SetAttr
 ├── namespace.go usage.go    # the Head's links and usage fields; directory link counts; Usage
 ├── check.go                 # Check: the namespace's invariants
+├── integrity.go copy.go     # Verify: read every object a Head reaches; Copy: backup and restore
 ├── journal/                 # the node's local log (docs/journal.md)
 ├── chunk.go pack.go         # FastCDC; packs, putChunk/getChunk
 ├── record.go tree.go shard.go overlay.go codec.go lru.go   # metadata tree
 ├── cipher.go                # Cipher, Provider, Hybrid, the configuration check
-├── cmd/vfs/                 # CLI: keygen init put get ls stats mount
+├── cmd/vfs/                 # CLI: keygen init put get ls stats reseal copy mount
 ├── cmd/vfs-cost/            # cost model (pkg/cost)
 ├── pkg/backend/             # Backend interface; file/ and s3/ implementations
 ├── pkg/fence/               # the Round fence
@@ -336,7 +349,9 @@ answer, and without root the threads stay in D state until reboot.
 * A local chunk cache on disk, read-ahead, partial-chunk reads.
 * A server and agent process around the Volume.
 * Garbage collection of chunks, packs and shards no Head names (a deposed writer
-  can upload packs until its next commit), Snapshot, Clone, import, export.
+  can upload packs until its next commit), Snapshot (retained roots inside one Volume), Clone.
+  A backup is a whole Copy each time: there is no incremental backup beyond the objects a
+  repeated Copy to the same unfinished place finds already there.
 * Retries with backoff, deadlines on store calls, a circuit breaker, metrics,
   handling of a store's slow-down answers.
 * Paged directory listing: ReadDir returns a whole directory.

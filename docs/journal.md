@@ -602,8 +602,9 @@ The integration change does the following.
    fsync-heavy phases (a source checkout, a package install, a database) beside bulk writes first.
 9. **Do not enable the journal on SATA-class disks** without that split and that
    measurement.
-10. **A directory per volume and fencing round**, whose lineage is the volume and
-    the round. Never restore a journal directory from a backup, never copy one
+10. **A directory per volume, place and fencing round**, whose lineage is the volume,
+    the place and the round. The place is there because a copy of a volume keeps its id:
+    two places holding one volume on one node keep apart journals. Never restore a journal directory from a backup, never copy one
     between nodes, and never reuse one for another history: a restored directory
     opens under its lineage and a Head at or below its last record and replays an
     older timeline with no sign that records are missing. If a node's disk is lost or doubtful, delete the

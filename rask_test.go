@@ -408,7 +408,7 @@ func TestRASKRealVolumeJournalReplay1PiB(t *testing.T) {
 	}
 
 	// Rule 1 check: journal segments on disk and backend objects never expose plaintext.
-	places := journalPlaces(jDir, volID, 1)
+	places := journalPlaces(jDir, volID, v.place, 1)
 	segEntries, err := os.ReadDir(places.dir)
 	if err != nil {
 		t.Fatal(err)

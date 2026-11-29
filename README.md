@@ -52,6 +52,8 @@ v.Flush(ctx)                                                // durable: head adv
 `Flush` returns only after the Head naming everything written has advanced in the
 store. `Fsync` is `Flush`.
 
+Backing a Volume up, and restoring it, is one command: `vfs copy --backend $WORKSPACE --to $BACKUP < /tmp/vol.key` makes a whole Volume at `$BACKUP` from the committed Head (a writer at `$WORKSPACE` goes on writing), and `vfs copy --backend $BACKUP --to $NEW < /tmp/vol.key` restores it. Every object is verified before it is copied and again at the destination before the Head is written, last; only ciphertext moves and no key is written; an interrupted copy leaves no Volume and is finished by running it again; a place that holds a Volume is refused.
+
 Moving a Volume to another bucket or directory is a copy of its objects and `vfs.Reseal` of its Head: `vfs reseal --backend $NEW --round N [--from $OLD] < /tmp/vol.key`. It can be repeated at a higher round, and `--from` can be left out.
 
 See [`docs/SPECIFICATION.md`](./docs/SPECIFICATION.md) for the on-disk layout and protocols as a third party could implement them, [`LLM.md`](./LLM.md) for the commit and fence protocols, and what

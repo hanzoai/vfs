@@ -437,6 +437,15 @@ not told, so it must be stopped first. A writer that commits without pause can w
 race for the Head eight times, and the reseal then fails with a lost conditional
 write. A failed reseal is retried at a higher Round.
 
+A copy that is made by this library (`Copy`) is made whole at the new place without a reseal:
+it reads the Head committed at the old place, writes every object that Head reaches and every
+extension object (3.1), each byte for byte and each only after it was checked as a full check
+(below) checks it, reads the copy back at the new place and checks it the same way, and only then
+writes the Head, sealed to the new place, by the Create procedure (5.2) at Round 0. It never
+writes a Head where one exists. A copy that is interrupted holds no Head and is no Volume (5.1);
+a copy made again to the same place keeps an object it finds there with the same bytes and refuses
+one with other bytes. That is how a Volume is backed up and how a backup is restored.
+
 Whichever way the payload was opened, the copy is checked before anything is written: the
 root shard that the Head names MUST open at the new place under the Volume id the Head
 carries and MUST hold the root directory (inode 1). That refuses a copy that lacks its
@@ -767,7 +776,9 @@ A conforming writer MUST:
    disk.
 2. Seal what it appends to the journal before it is appended. The key it seals under is of
    that journal's own, sealed by the Volume's Cipher and kept beside the journal.
-3. Name the journal by the Volume and the Round (a lineage), and open it with the Head's
+3. Name the journal by the Volume, its place (the canonical location string of 4.2) and the
+   Round (a lineage): a copy of a Volume (5.4) has the Volume's id, and its journals on a node
+   MUST NOT be those of the place it was copied from, and open it with the Head's
    `Journal` as the sequence the store holds, on every mount, including 0. When the journal does
    not fit the Head, or is damaged, it MUST fall back to the Head, MUST report that an
    unpublished tail may be missing, and MUST NOT retry with another sequence. A journal in use by

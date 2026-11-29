@@ -169,3 +169,49 @@ func TestCLIReseal(t *testing.T) {
 		t.Fatalf("reseal --verify of a whole copy: %v", err)
 	}
 }
+
+// `vfs copy` backs a Volume up and restores it: the backup and the restore read as the
+// source, an interrupted or repeated copy over a Volume is refused, and the copy needs the key.
+func TestCLICopy(t *testing.T) {
+	dir := t.TempDir()
+	src := "file://" + filepath.Join(dir, "workspace")
+	bk := "file://" + filepath.Join(dir, "backup")
+	rs := "file://" + filepath.Join(dir, "restored")
+	key, _ := vfsRun(t, "", "keygen")
+	if _, err := vfsRun(t, key, "init", "--backend="+src); err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(dir, "in")
+	data := bytes.Repeat([]byte("agent memory "), 100_000)
+	if err := os.WriteFile(in, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vfsRun(t, key, "put", "--backend="+src, "--round=1", in, "/memory/notes"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := vfsRun(t, key, "copy", "--backend="+src, "--to="+bk)
+	if err != nil || !strings.Contains(out, "verified at both places") {
+		t.Fatalf("copy = %q, %v", out, err)
+	}
+	if _, err := vfsRun(t, key, "copy", "--backend="+src, "--to="+bk); !strings.Contains(errString(err), "already holds a volume") {
+		t.Fatalf("a second copy over the backup = %v", err)
+	}
+	other, _ := vfsRun(t, "", "keygen")
+	if _, err := vfsRun(t, other, "copy", "--backend="+bk, "--to="+rs); err == nil {
+		t.Fatal("a copy under another key succeeded")
+	}
+	if _, err := vfsRun(t, key, "copy", "--backend="+bk); err == nil {
+		t.Fatal("a copy without --to succeeded")
+	}
+	if _, err := vfsRun(t, key, "copy", "--backend="+bk, "--to="+rs); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{bk, rs} {
+		if got, err := vfsRun(t, key, "get", "--backend="+at, "/memory/notes"); err != nil || got != string(data) {
+			t.Fatalf("get at %s: %d bytes, %v", at, len(got), err)
+		}
+	}
+	if _, err := vfsRun(t, key, "put", "--backend="+rs, "--round=1", in, "/after"); err != nil {
+		t.Fatalf("the restored Volume cannot be written: %v", err)
+	}
+}

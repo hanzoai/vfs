@@ -125,6 +125,9 @@ the last committed tree, whole, and a retry commits the next.
 | The recipient alone cannot forge an object | pass | `TestRecipientAloneCannotForge`: every sealed object carries a tag keyed from the secret identity, so integrity rests on the identity, not on the (public) recipient |
 | A guest who picks file names cannot multiply the metadata | pass | `TestGroundNamesDoNotBloatTheTree`: names ground against another key write as many shards as ordinary ones (6 and 6; 2,007 and 4 before the boundaries were keyed from the Volume's seed) |
 | Every spelling of one place is one place; a moved Volume is resealed | pass | `TestPlaceSpellings`, `TestResealMovesAVolume` |
+| Backup and restore are one Copy, verified at both ends, Head last | pass | `TestCopyBacksUpAndRestores`, `TestCopyInterruptedAtEveryWrite` (cut at every write: no Volume, and a repeat finishes), `TestCopyDoesNotCarryDamage`, `TestCopyVerifiesWhatTheDestinationKept`, `TestCopyRefusesAVolume`, `TestCLICopy` |
+| A copy holds no plaintext, no name and no key, and opens under no other key | pass | `TestCopyHoldsNoPlaintextAndNoKey` |
+| A copy on the node of its source never replays the source's journal | pass | `TestACopyDoesNotReplayTheOriginalsJournal` (failed before the journal was named by its place) |
 | Callers of fsync do not pile up commits | pass | `TestFsyncCallersShareTwoCommits`: 3,000 callers against a stalled store share two commits, one running and one waiting, and the store sees at most four Head writes |
 | A mount hands the store a context on every path | pass | `TestLookedUpFileReadsOnTheMountContext` (over a store that panics on a nil context), `TestSessionRefusesANilContext`, `TestFUSEReadsExistingFilesOverS3` (a mount over the real server) |
 | A Cipher that hides nothing is refused at configuration | pass | `TestIdentityCipherIsRefused` |

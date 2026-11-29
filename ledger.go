@@ -1,6 +1,8 @@
 package vfs
 
 import (
+	"github.com/hanzoai/vfs/internal/blake3"
+
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -36,29 +38,34 @@ type ledger struct {
 
 // places are the files of one journal on one node: the directory the journal keeps its
 // segments in, the file holding its sealed key, and the marker that says the round ended
-// with every record published. They are in one directory per Volume, and named by the
-// round, so a Round that follows another never reuses what it left.
+// with every record published. They are in one directory per Volume and place, and named
+// by the round, so a Round that follows another never reuses what it left. The place is
+// in the name because a copy of a Volume keeps its id (every shard and chunk is sealed to
+// it): two places holding one Volume on one node each keep their own journals, and the
+// Round one place recorded never finds the journal of the same Round at the other.
 type places struct {
 	dir string
 	key string
 	end string
 }
 
-func journalPlaces(root string, id volumeID, round uint64) places {
-	base := filepath.Join(root, hex.EncodeToString(id[:]))
+func journalPlaces(root string, id volumeID, place string, round uint64) places {
+	at := blake3.Sum([]byte(place))
+	base := filepath.Join(root, hex.EncodeToString(id[:]), hex.EncodeToString(at[:16]))
 	dir := filepath.Join(base, fmt.Sprintf("r%d", round))
 	return places{dir: dir, key: dir + ".key", end: dir + ".end"}
 }
 
-// lineage names a history: the Volume and the Round that owned it. Sequence numbers mean
-// something only inside one, and the journal refuses a directory of another.
-func lineage(id volumeID, round uint64) []byte {
-	return binary.BigEndian.AppendUint64(append([]byte(nil), id[:]...), round)
+// lineage names a history: the Volume, the place and the Round that owned it. Sequence
+// numbers mean something only inside one, and the journal refuses a directory of another,
+// so a journal directory carried to another place's name does not open there either.
+func lineage(id volumeID, place string, round uint64) []byte {
+	return bind("journal lineage", id[:], []byte(place), binary.BigEndian.AppendUint64(nil, round))
 }
 
 // keyAAD is what a journal's key is sealed to.
-func keyAAD(id volumeID, round uint64) []byte {
-	return bind("journal key", id[:], binary.BigEndian.AppendUint64(nil, round))
+func keyAAD(id volumeID, place string, round uint64) []byte {
+	return bind("journal key", id[:], []byte(place), binary.BigEndian.AppendUint64(nil, round))
 }
 
 func newAEAD(key []byte) (cipher.AEAD, error) {
@@ -125,7 +132,7 @@ func (v *Volume) journalOptions(dir string, round, published uint64) (journal.Op
 		Segment:   v.segment(),
 		Bound:     v.cfg.Bound,
 		Published: published,
-		Lineage:   lineage(v.id, round),
+		Lineage:   lineage(v.id, v.place, round),
 		Clock:     v.cfg.Clock,
 	}
 	if v.cfg.Disk != nil {
@@ -147,7 +154,7 @@ func (v *Volume) segment() int64 {
 // startLedger makes the journal of round: a key of its own, sealed and written before
 // the journal exists, and the journal, whose numbering continues after published.
 func (v *Volume) startLedger(round, published uint64) (*ledger, error) {
-	at := journalPlaces(v.cfg.Journal, v.id, round)
+	at := journalPlaces(v.cfg.Journal, v.id, v.place, round)
 	if err := os.MkdirAll(filepath.Dir(at.dir), 0o700); err != nil {
 		return nil, err
 	}
@@ -159,7 +166,7 @@ func (v *Volume) startLedger(round, published uint64) (*ledger, error) {
 	if _, err := rand.Read(salt[:]); err != nil {
 		return nil, err
 	}
-	sealed, err := seal(v.c, keyAAD(v.id, round), key)
+	sealed, err := seal(v.c, keyAAD(v.id, v.place, round), key)
 	if err != nil {
 		return nil, err
 	}
@@ -182,18 +189,18 @@ func (v *Volume) startLedger(round, published uint64) (*ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ledger{j: j, aead: aead, aad: lineage(v.id, round), at: at, salt: salt}, nil
+	return &ledger{j: j, aead: aead, aad: lineage(v.id, v.place, round), at: at, salt: salt}, nil
 }
 
 // openLedger opens the journal that round left on this node, to replay it. published is the
 // sequence the store holds of it: the Head's, which is the truth about what is published.
 func (v *Volume) openLedger(round, published uint64) (*ledger, error) {
-	at := journalPlaces(v.cfg.Journal, v.id, round)
+	at := journalPlaces(v.cfg.Journal, v.id, v.place, round)
 	sealed, err := os.ReadFile(at.key)
 	if err != nil {
 		return nil, fmt.Errorf("the key of the journal of round %d: %w", round, err)
 	}
-	key, err := unseal(v.c, keyAAD(v.id, round), sealed)
+	key, err := unseal(v.c, keyAAD(v.id, v.place, round), sealed)
 	if err != nil {
 		return nil, fmt.Errorf("the key of the journal of round %d does not open: %w", round, err)
 	}
@@ -213,7 +220,7 @@ func (v *Volume) openLedger(round, published uint64) (*ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ledger{j: j, aead: aead, aad: lineage(v.id, round), at: at, salt: salt}, nil
+	return &ledger{j: j, aead: aead, aad: lineage(v.id, v.place, round), at: at, salt: salt}, nil
 }
 
 // retire ends a journal whose every record is published: the marker is written, then the

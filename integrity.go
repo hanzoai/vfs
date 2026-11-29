@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 
 	"github.com/hanzoai/vfs/internal/blake3"
@@ -25,6 +26,17 @@ import (
 // Volume and the place, never a moment. Only a reference outside the Volume -- the Round its
 // store's conditional write enforces -- can say that.
 func (v *Volume) Verify(ctx context.Context, opts VerifyOptions) (*VerifyReport, error) {
+	return v.verify(ctx, opts, nil)
+}
+
+// verify is Verify, handing keep every object it found whole, once: a shard after its name,
+// seal and shape held, a pack after every chunk the tree names in it opened and hashed to its
+// id. Copy is what keeps them; a keep that fails ends the walk with its error. The walk ends
+// at the first fault, so an object with a fault is never kept and a copy never carries damage.
+func (v *Volume) verify(ctx context.Context, opts VerifyOptions, keep func(key string, b []byte) error) (*VerifyReport, error) {
+	if keep != nil && opts.All {
+		return nil, fmt.Errorf("%w: verify keeps objects only when it stops at the first fault", fs.ErrInvalid)
+	}
 	r := &VerifyReport{}
 	type job struct {
 		id chunkID
@@ -72,6 +84,11 @@ func (v *Volume) Verify(ctx context.Context, opts VerifyOptions) (*VerifyReport,
 		n, err := decodeNode(plain)
 		if err != nil {
 			return fail(Fault{Kind: ShardShape, Key: key, Err: err})
+		}
+		if keep != nil {
+			if err := keep(key, sealed); err != nil {
+				return err
+			}
 		}
 		if n.level > 0 {
 			for _, val := range n.vals {
@@ -136,12 +153,23 @@ func (v *Volume) Verify(ctx context.Context, opts VerifyOptions) (*VerifyReport,
 		packSeen = map[packID]bool{}
 		gone     = map[packID]bool{} // a missing pack is one fault, however many chunks it held
 	)
+	// done hands the loaded pack to keep once its last chunk was checked. A fault ends the walk
+	// before that (keep is never given with All), so a pack handed to keep is whole.
+	done := func() error {
+		if keep == nil || !loaded {
+			return nil
+		}
+		return keep(packKey(cur), pack)
+	}
 	for _, j := range jobs {
 		// A pack is the unit that resides: stopping here bounds the read, not the walk.
 		if err := ctx.Err(); err != nil {
 			return r, err
 		}
 		if !loaded || cur != j.w.pack {
+			if err := done(); err != nil {
+				return r, err
+			}
 			cur, loaded = j.w.pack, false
 			if !packSeen[cur] {
 				packSeen[cur] = true
@@ -192,6 +220,9 @@ func (v *Volume) Verify(ctx context.Context, opts VerifyOptions) (*VerifyReport,
 			continue
 		}
 		r.Chunks++
+	}
+	if err := done(); err != nil {
+		return r, err
 	}
 	return r, r.Err()
 }

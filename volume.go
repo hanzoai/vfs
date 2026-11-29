@@ -154,6 +154,7 @@ type Volume struct {
 	fence  *fence.Store
 	cfg    Config
 	round  uint64 // 0 when read-only
+	place  string // cfg.Backend.String(): what the Head and this node's journals are bound to
 	t      *tree
 	record int // the most bytes of a write one journal record holds
 	mem    *Budget
@@ -234,6 +235,7 @@ func newVolume(cfg Config) *Volume {
 		c:          cfg.Cipher,
 		fence:      fence.New(cfg.Backend, maxHead),
 		cfg:        cfg,
+		place:      cfg.Backend.String(),
 		t:          newTree(sh, [32]byte{}),
 		chunks:     newLRU[chunkID, []byte](cfg.Cache / 2),
 		work:       newWorkers(cfg.Workers),
@@ -1216,7 +1218,7 @@ func (v *Volume) mount(ctx context.Context, recorded uint64) error {
 // replayRound reads back the journal of the Round that owned the Volume before this one,
 // if this node has it, and publishes it under this Round.
 func (v *Volume) replayRound(ctx context.Context, recorded uint64) error {
-	at := journalPlaces(v.cfg.Journal, v.id, recorded)
+	at := journalPlaces(v.cfg.Journal, v.id, v.place, recorded)
 	if _, err := os.Stat(at.end); err == nil {
 		return removeAll(at) // it ended with everything published
 	}
