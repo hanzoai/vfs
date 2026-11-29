@@ -7,6 +7,7 @@ package vfs
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -399,46 +400,20 @@ func TestRASKIndependentQualificationAndPprof(t *testing.T) {
 		baseProfPath, stBase.Size(), raskProfPath, stRask.Size())
 	runtime.KeepAlive(pinnedRask)
 
-	// 3. Empirical crossover sweep across N in [8..8192] for memory and latency.
-	t.Log("=== Qualification Part 3: Workload Crossover Sweep ===")
-	ns := []int{8, 16, 32, 64, 128, 256, 384, 512, 768, 1024, 2048, 4096, 8192}
+	// 3. Empirical crossover sweep across N in [8..8192] for memory. These counts are the same
+	//    on every run, so they gate. How fast each index builds depends on the machine and on
+	//    what else runs on it, so the latency crossover is measured by
+	//    BenchmarkRASKRandomBuildCrossover, which reports it, and does not gate.
+	t.Log("=== Qualification Part 3: Workload Crossover Sweep (memory) ===")
 	firstStructWin := 0
 	firstHeapAllocWin := 0
-	firstRandBuildWin := 0
 
-	for _, n := range ns {
+	for _, n := range raskCrossoverNs {
 		copies := max(8, min(2048, 32768/n))
 		randOps, _, _ := genClusteredRandPunchOps(n)
-		seqOps, _, _ := genStridedOps(n, 64<<10, 4096)
 
 		bMem := measureBatchBaseline(randOps, copies)
 		rMem := measureBatchRask(randOps, copies)
-
-		// Latency sweep: random insert+punch vs monotonic append.
-		iters := max(2, min(200, 16384/n))
-		t0 := time.Now()
-		for range iters {
-			raskBenchSink ^= uint64(applyOpsBaseline(randOps).Len())
-		}
-		baseRandMs := float64(time.Since(t0).Nanoseconds()) / float64(iters) / 1e6
-
-		t1 := time.Now()
-		for range iters {
-			raskBenchSink ^= uint64(applyOpsRask(randOps).Len())
-		}
-		raskRandMs := float64(time.Since(t1).Nanoseconds()) / float64(iters) / 1e6
-
-		t2 := time.Now()
-		for range iters {
-			raskBenchSink ^= uint64(applyOpsBaseline(seqOps).Len())
-		}
-		baseSeqMs := float64(time.Since(t2).Nanoseconds()) / float64(iters) / 1e6
-
-		t3 := time.Now()
-		for range iters {
-			raskBenchSink ^= uint64(applyOpsRask(seqOps).Len())
-		}
-		raskSeqMs := float64(time.Since(t3).Nanoseconds()) / float64(iters) / 1e6
 
 		if firstStructWin == 0 && rMem.structBPerRun < bMem.structBPerRun {
 			firstStructWin = n
@@ -446,18 +421,14 @@ func TestRASKIndependentQualificationAndPprof(t *testing.T) {
 		if firstHeapAllocWin == 0 && rMem.heapAllocB < bMem.heapAllocB && rMem.heapAllocB > 0 {
 			firstHeapAllocWin = n
 		}
-		if firstRandBuildWin == 0 && raskRandMs < baseRandMs {
-			firstRandBuildWin = n
-		}
 
-		t.Logf("N=%4d | runs=%4d | Struct B/run Base=%.2f RASK=%.2f | HeapAlloc/copy Base=%7.0fB RASK=%7.0fB | RandBuild Base=%6.3fms RASK=%6.3fms | SeqBuild Base=%6.4fms RASK=%6.4fms",
+		t.Logf("N=%4d | runs=%4d | Struct B/run Base=%.2f RASK=%.2f | HeapAlloc/copy Base=%7.0fB RASK=%7.0fB",
 			n, bMem.runs, bMem.structBPerRun, rMem.structBPerRun,
-			bMem.heapAllocB, rMem.heapAllocB,
-			baseRandMs, raskRandMs, baseSeqMs, raskSeqMs)
+			bMem.heapAllocB, rMem.heapAllocB)
 	}
 
-	t.Logf("Crossover summary: structural_B/run_crossover_N=%d, heap_alloc_crossover_N=%d, random_build_latency_crossover_N=%d, file.go_thresholds=(promote=%d, demote=%d)",
-		firstStructWin, firstHeapAllocWin, firstRandBuildWin, raskVoidPromoteThreshold, raskVoidDemoteThreshold)
+	t.Logf("Crossover summary: structural_B/run_crossover_N=%d, heap_alloc_crossover_N=%d, file.go_thresholds=(promote=%d, demote=%d)",
+		firstStructWin, firstHeapAllocWin, raskVoidPromoteThreshold, raskVoidDemoteThreshold)
 
 	if firstStructWin == 0 || firstStructWin > raskVoidPromoteThreshold {
 		t.Fatalf("expected structural crossover before raskVoidPromoteThreshold (%d), got N=%d",
@@ -467,11 +438,62 @@ func TestRASKIndependentQualificationAndPprof(t *testing.T) {
 		t.Fatalf("expected heap allocation crossover before raskVoidPromoteThreshold (%d), got N=%d",
 			raskVoidPromoteThreshold, firstHeapAllocWin)
 	}
-	if firstRandBuildWin == 0 || firstRandBuildWin > raskVoidPromoteThreshold {
-		t.Fatalf("expected random mutation throughput crossover by raskVoidPromoteThreshold (%d), got N=%d",
-			raskVoidPromoteThreshold, firstRandBuildWin)
-	}
 	if math.IsNaN(float64(raskBenchSink)) {
 		t.Fatal("unreachable")
 	}
+}
+
+// raskCrossoverNs are the sizes the crossover sweeps measure.
+var raskCrossoverNs = []int{8, 16, 32, 64, 128, 256, 384, 512, 768, 1024, 2048, 4096, 8192}
+
+// BenchmarkRASKRandomBuildCrossover times, at each size N, how long the baseline and RASK take
+// to build from the same clustered random inserts and punches (RandBuild) and, for reference,
+// from strided appends (SeqBuild), one sub-benchmark each. Its last sub-benchmark, crossover,
+// reports the first N at which RASK built faster from random operations as crossover_N, beside
+// the promote threshold file.go uses as promote_threshold_N. It is the measure of the throughput
+// claim behind raskVoidPromoteThreshold; it reports and does not fail, since the answer depends
+// on the machine and on its load:
+//
+//	go test -run '^$' -bench BenchmarkRASKRandomBuildCrossover -count 5 .
+func BenchmarkRASKRandomBuildCrossover(b *testing.B) {
+	type pair struct{ base, rask time.Duration }
+	rand := map[int]*pair{}
+	timed := func(ops []raskOp, rask bool, into *time.Duration) func(*testing.B) {
+		return func(b *testing.B) {
+			b.ReportAllocs()
+			start := time.Now()
+			for range b.N {
+				if rask {
+					raskBenchSink ^= uint64(applyOpsRask(ops).Len())
+				} else {
+					raskBenchSink ^= uint64(applyOpsBaseline(ops).Len())
+				}
+			}
+			if into != nil {
+				*into = time.Since(start) / time.Duration(b.N) // the last call is the measured one
+			}
+		}
+	}
+	for _, n := range raskCrossoverNs {
+		randOps, _, _ := genClusteredRandPunchOps(n)
+		seqOps, _, _ := genStridedOps(n, 64<<10, 4096)
+		p := &pair{}
+		rand[n] = p
+		b.Run(fmt.Sprintf("N=%d/Intervals/RandBuild", n), timed(randOps, false, &p.base))
+		b.Run(fmt.Sprintf("N=%d/RASK/RandBuild", n), timed(randOps, true, &p.rask))
+		b.Run(fmt.Sprintf("N=%d/Intervals/SeqBuild", n), timed(seqOps, false, nil))
+		b.Run(fmt.Sprintf("N=%d/RASK/SeqBuild", n), timed(seqOps, true, nil))
+	}
+	b.Run("crossover", func(b *testing.B) {
+		first := 0
+		for _, n := range raskCrossoverNs {
+			if p := rand[n]; p.rask > 0 && p.rask < p.base {
+				first = n
+				break
+			}
+		}
+		b.ReportMetric(0, "ns/op") // a summary of the runs above, not an operation
+		b.ReportMetric(float64(first), "crossover_N")
+		b.ReportMetric(float64(raskVoidPromoteThreshold), "promote_threshold_N")
+	})
 }

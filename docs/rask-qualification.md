@@ -72,7 +72,13 @@ Live retained index memory drops from **`4,977.37 kB`** (`BaselineRunSlice.Inser
 
 ## 4. Empirical Crossover Analysis (`N = 8..8192`)
 
-Measured in `TestRASKIndependentQualificationAndPprof` across batch-averaged (`MeasureBatch*`) random clustered writes+punches and sequential appends:
+The memory columns are measured in `TestRASKIndependentQualificationAndPprof`, which gates on them: the structural and heap-allocation crossovers are the same on every run and must fall at or below `raskVoidPromoteThreshold`. The build-time columns are measured by `BenchmarkRASKRandomBuildCrossover`, which times each `N` with the benchmark harness and reports the first `N` at which RASK builds faster as `crossover_N`, beside `promote_threshold_N`. It does not fail: a build time depends on the machine and on its load, and the same sweep timed once per `N` in the test moved the crossover from `512` to `768` or `1,024` on a loaded runner. To measure it:
+
+```bash
+go test -run '^$' -bench BenchmarkRASKRandomBuildCrossover -count 5 .
+```
+
+Batch-averaged (`MeasureBatch*`) random clustered writes+punches and sequential appends:
 
 | `N` (ops) | Coalesced Runs | Struct `B/run` (Intervals vs. RASK) | `HeapAlloc`/index (Intervals vs. RASK) | Random Build (`Intervals` vs. `RASK`) | Sequential Build (`Intervals` vs. `RASK`) | Regime Winner |
 |---:|---:|---:|---:|---:|---:|---|
