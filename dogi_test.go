@@ -57,8 +57,14 @@ func assertSpecFormatV2(t *testing.T, mem *storetest.Mem, forbiddenPlaintext ...
 		if err := backend.ValidKey(key); err != nil {
 			t.Fatalf("invalid backend key %q: %v", key, err)
 		}
-		if bytes.Contains(obj, []byte("DGHD")) || bytes.Contains(obj, []byte("DGMN")) {
-			t.Fatalf("object %q contains non-canonical magic", key)
+		// A private format would frame its objects with a magic, where a reader finds it: at the
+		// start of the object, or of the Head's payload after its 30-byte fence header. Sealed
+		// bytes are random, so a search of all of them finds the four bytes by chance (about one
+		// pack in a hundred) and says nothing about the format.
+		for _, magic := range [][]byte{[]byte("DGHD"), []byte("DGMN")} {
+			if bytes.HasPrefix(obj, magic) || (key == "head" && len(obj) >= 30 && bytes.HasPrefix(obj[30:], magic)) {
+				t.Fatalf("object %q is framed with the non-canonical magic %q", key, magic)
+			}
 		}
 		for _, secret := range forbiddenPlaintext {
 			if secret != "" && (strings.Contains(key, secret) || bytes.Contains(obj, []byte(secret))) {
