@@ -74,14 +74,15 @@ go run ./tools/crashrecovery -trials 1000 -vm-reset ./scripts/vm-reset.sh
 
 ```
 === Crash Recovery Harness Summary ===
-Trials:              20
-Writes attempted:    100
-Writes acknowledged: 100
-Writes not acked:    0
-Duration:            4.2s
+Trials:              <trials>
+Writes attempted:    <ops>
+Writes acknowledged: <ops>
+Writes not acked:    <ops>
+Duration:            <duration>
 
 PASS: All acknowledged writes survived
 ```
+
 
 ### VM Reset Hook
 
@@ -143,24 +144,53 @@ VFS Backend: file:///tmp/vfsbench
 Host: linux/amd64 (8 CPUs)
 
 --- Running VFS benchmark ---
-  vfs seq_write: 143.21 MB/s, p50=7.23ms p99=23.45ms max=46.12ms (4500 ops, 4500 MB)
-  vfs seq_read:  2850.12 MB/s, p50=0.35ms p99=1.21ms max=5.67ms (89000 ops, 89000 MB)
-  vfs rand_write: 87.45 MB/s, p50=0.89ms p99=3.45ms max=12.34ms (22000 ops, 88 MB)
-  vfs rand_read:  1200.33 MB/s, p50=0.41ms p99=2.12ms max=8.90ms (30000 ops, 120 MB)
+  vfs seq_write: <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+  vfs seq_read:  <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+  vfs rand_write: <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+  vfs rand_read:  <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
 
 --- Running ext4 benchmark ---
-  ext4 seq_write: 3200.00 MB/s, p50=0.21ms p99=0.89ms max=3.45ms (100000 ops, 100000 MB)
-  ext4 seq_read:  4100.00 MB/s, p50=0.18ms p99=0.67ms max=2.34ms (128000 ops, 128000 MB)
+  ext4 seq_write: <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+  ext4 seq_read:  <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
 
 === Summary ===
 Backend      Operation    MB/s    p50(ms)    p99(ms)    max(ms)      Ops
 --------------------------------------------------------------------------------
-vfs          seq_write   143.21     7.23      23.45      46.12       4500
-vfs          seq_read   2850.12     0.35       1.21       5.67      89000
-vfs          rand_write   87.45     0.89       3.45      12.34      22000
-vfs          rand_read  1200.33     0.41       2.12       8.90      30000
-ext4         seq_write  3200.00     0.21       0.89       3.45     100000
-ext4         seq_read   4100.00     0.18       0.67       2.34     128000
+vfs          seq_write   <MB/s>     <p50 ms>      <p99 ms>      <max ms>       <ops>
+vfs          seq_read   <MB/s>     <p50 ms>       <p99 ms>       <max ms>      <ops>
+vfs          rand_write   <MB/s>     <p50 ms>       <p99 ms>      <max ms>      <ops>
+vfs          rand_read  <MB/s>     <p50 ms>       <p99 ms>       <max ms>      <ops>
+ext4         seq_write  <MB/s>     <p50 ms>       <p99 ms>       <max ms>     <ops>
+ext4         seq_read   <MB/s>     <p50 ms>       <p99 ms>       <max ms>     <ops>
+```
+
+### Output format (placeholders, not results)
+
+```
+=== VFS Benchmark Suite ===
+Duration: 30s, Size: 1073741824 bytes
+VFS Backend: file:///tmp/vfsbench
+Host: linux/amd64 (8 CPUs)
+
+--- Running VFS benchmark ---
+  vfs seq_write: <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+  vfs seq_read:  <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+  vfs rand_write: <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+  vfs rand_read:  <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+
+--- Running ext4 benchmark ---
+  ext4 seq_write: <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+  ext4 seq_read:  <MB/s> MB/s, p50=<p50 ms>ms p99=<p99 ms>ms max=<max ms>ms (<ops> ops, <MB> MB)
+
+=== Summary ===
+Backend      Operation    MB/s    p50(ms)    p99(ms)    max(ms)      Ops
+--------------------------------------------------------------------------------
+vfs          seq_write   <MB/s>     <p50 ms>      <p99 ms>      <max ms>       <ops>
+vfs          seq_read   <MB/s>     <p50 ms>       <p99 ms>       <max ms>      <ops>
+vfs          rand_write   <MB/s>     <p50 ms>       <p99 ms>      <max ms>      <ops>
+vfs          rand_read  <MB/s>     <p50 ms>       <p99 ms>       <max ms>      <ops>
+ext4         seq_write  <MB/s>     <p50 ms>       <p99 ms>       <max ms>     <ops>
+ext4         seq_read   <MB/s>     <p50 ms>       <p99 ms>       <max ms>     <ops>
 ```
 
 ### Output Formats
@@ -168,8 +198,8 @@ ext4         seq_read   4100.00     0.18       0.67       2.34     128000
 **CSV** (`-csv`): Machine-readable results for CI artifact upload
 ```csv
 backend,operation,duration_ms,total_bytes,throughput_mb_s,ops_count,p50_latency_ms,p99_latency_ms,max_latency_ms,error
-vfs,seq_write,30000,4718592000,143.21,4500,7.23,23.45,46.12,
-vfs,seq_read,30000,93925440000,2850.12,89000,0.35,1.21,5.67,
+vfs,seq_write,<duration_ms>,<total_bytes>,<MB/s>,<ops>,<p50 ms>,<p99 ms>,<max ms>,
+vfs,seq_read,<duration_ms>,<total_bytes>,<MB/s>,<ops>,<p50 ms>,<p99 ms>,<max ms>,
 ...
 ```
 
