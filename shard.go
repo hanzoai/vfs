@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hanzoai/vfs/internal/blake3"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/internal/blake3"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // ref names a shard: the blake3 digest of its sealed bytes. The shard is

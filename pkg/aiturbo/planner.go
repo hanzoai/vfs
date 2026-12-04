@@ -23,9 +23,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanzoai/vfs/internal/blake3"
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/fence"
+	"hanzo.ai/vfs/internal/blake3"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/fence"
 )
 
 var (

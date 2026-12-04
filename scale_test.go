@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // populate creates dirs directories of perDir small files each and returns their

@@ -9,8 +9,8 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/journal"
 )
 
 // A claim can land and be superseded before its Attach has started its journal: the next

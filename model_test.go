@@ -7,8 +7,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // TestModelFuzz drives a Volume with random POSIX-shaped file operations and

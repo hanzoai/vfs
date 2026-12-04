@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 var ctx = context.Background()

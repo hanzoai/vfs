@@ -8,8 +8,8 @@ package dogi_test
 import (
 	"testing"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/pkg/dogi"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/pkg/dogi"
 )
 
 func TestClassifierHeldOutAndNoOracleLeakage(t *testing.T) {

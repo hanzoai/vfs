@@ -7,8 +7,8 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // identity is a Cipher that seals nothing: the shape of an adapter to a key service

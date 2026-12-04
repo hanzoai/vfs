@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // copyPopulate is a Volume holding every form a file takes (inline, one chunk, many chunks,

@@ -21,9 +21,9 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/djfs"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/djfs"
 )
 
 type cliVolumeTarget struct {

@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hanzoai/vfs/pkg/most"
+	"hanzo.ai/vfs/pkg/most"
 )
 
 func main() {

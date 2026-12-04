@@ -18,10 +18,10 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // counted counts every request that reaches the store, by kind.

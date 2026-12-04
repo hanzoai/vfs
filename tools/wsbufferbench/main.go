@@ -25,8 +25,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/pkg/wsbuffer"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/pkg/wsbuffer"
 )
 
 var (

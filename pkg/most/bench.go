@@ -27,8 +27,8 @@ import (
 
 	"golang.org/x/crypto/chacha20poly1305"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // ProbeBackend wraps a backend.Backend to count GET/GetRange requests and

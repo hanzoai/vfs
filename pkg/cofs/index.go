@@ -18,7 +18,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // ExtName is the Volume extension namespace ("ext/cofs/<hash>") under which

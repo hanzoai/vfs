@@ -18,7 +18,7 @@ import (
 	"github.com/luxfi/age"
 	"github.com/zeebo/blake3"
 
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 func specUvarint(n uint64) []byte { return binary.AppendUvarint(nil, n) }

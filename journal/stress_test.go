@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 // S1. Everything at once on a file layer that delays writes and syncs by

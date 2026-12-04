@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/journal"
 )
 
 func dirBytes(t *testing.T, dir string) (total int64, files int) {

@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // errStoreDown is what the wrapping backends below return where a real store would return

@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend/s3"
 )
 
 func openOn(t testing.TB, srv *storetest.Real, prefix string) backend.Backend {

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 func TestTinyExtentsCost(t *testing.T) {

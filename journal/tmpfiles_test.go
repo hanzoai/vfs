@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/journal"
 )
 
 func TestOnlyOurTempFilesAreRemoved(t *testing.T) {

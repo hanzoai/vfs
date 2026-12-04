@@ -32,7 +32,7 @@ import (
 	"github.com/jacobsa/fuse/fuseops"
 	"github.com/jacobsa/fuse/fuseutil"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // Mount mounts vol at mountpoint and serves until ctx is cancelled or the kernel

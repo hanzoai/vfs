@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/hare"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/hare"
 )
 
 type manualClock struct {

@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 func TestMain(m *testing.M) {

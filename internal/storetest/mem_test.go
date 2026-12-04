@@ -3,7 +3,7 @@ package storetest
 import (
 	"testing"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // The memory store that most tests use meets the same contract as every other store.

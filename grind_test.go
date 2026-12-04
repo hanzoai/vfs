@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // countShards writes the given names into a directory of a fresh Volume and reports

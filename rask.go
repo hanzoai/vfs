@@ -20,8 +20,8 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 const (

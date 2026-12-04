@@ -3,7 +3,7 @@ package storetest
 import (
 	"context"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // Strict wraps a backend, refuses a key outside the grammar of a Volume's keys

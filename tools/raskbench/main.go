@@ -25,10 +25,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/pkg/backend"
-	_ "github.com/hanzoai/vfs/pkg/backend/file"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/pkg/backend"
+	_ "hanzo.ai/vfs/pkg/backend/file"
 )
 
 func main() {

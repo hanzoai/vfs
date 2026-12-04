@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 const manifestKeyDir = "manifests/"

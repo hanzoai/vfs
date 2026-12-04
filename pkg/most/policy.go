@@ -25,7 +25,7 @@ import (
 
 	"golang.org/x/crypto/chacha20poly1305"
 
-	"github.com/hanzoai/vfs/internal/blake3"
+	"hanzo.ai/vfs/internal/blake3"
 )
 
 // Policy selects the caching and promotion behavior of an Engine.

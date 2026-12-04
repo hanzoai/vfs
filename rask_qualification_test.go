@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 type raskQualWorkload struct {

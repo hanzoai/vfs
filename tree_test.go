@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 	"math/rand/v2"
 	"sort"
 	"testing"
@@ -12,7 +12,7 @@ import (
 	"github.com/luxfi/age"
 	"github.com/zeebo/blake3"
 
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // plainCipher seals deterministically, so equal trees have equal bytes and so

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // uploader writes objects to the store with a bounded number in flight. put returns

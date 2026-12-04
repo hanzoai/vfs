@@ -13,7 +13,7 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // legacyStore is the store of the fixture under the place it was written at.

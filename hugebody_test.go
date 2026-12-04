@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend/s3"
 )
 
 // TestBackendBodyIsBounded: the Volume reads head and shards with Get, which

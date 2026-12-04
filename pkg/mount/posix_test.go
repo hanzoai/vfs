@@ -14,7 +14,7 @@ import (
 	"bazil.org/fuse"
 	bzfs "bazil.org/fuse/fs"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // The handlers of the POSIX operations, called as the FUSE library calls them, with no kernel:

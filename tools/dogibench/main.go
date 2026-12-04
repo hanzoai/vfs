@@ -23,7 +23,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/hanzoai/vfs/pkg/dogi"
+	"hanzo.ai/vfs/pkg/dogi"
 )
 
 func main() {

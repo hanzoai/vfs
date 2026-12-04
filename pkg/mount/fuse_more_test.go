@@ -21,8 +21,8 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // watchdog kills the server and detaches the mount after d, so a hung request

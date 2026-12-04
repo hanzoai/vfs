@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 // faultDisk wraps a crash.Disk. hook sees every write and sync before it

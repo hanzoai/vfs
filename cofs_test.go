@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/pkg/cofs"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/pkg/cofs"
 )
 
 // TestCoFSExtensionSealedRoundTripAndZeroShardColdLookups verifies that a CoFS

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // BenchmarkWriteAt is the foreground cost of a write: the change is sealed, appended to the

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // Source Layer indicates whether a resolved file came from the immutable base

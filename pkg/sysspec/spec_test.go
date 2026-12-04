@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hanzoai/vfs/pkg/sysspec"
+	"hanzo.ai/vfs/pkg/sysspec"
 )
 
 func TestDAGTopologicalOrderAndImpact(t *testing.T) {

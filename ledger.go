@@ -1,7 +1,7 @@
 package vfs
 
 import (
-	"github.com/hanzoai/vfs/internal/blake3"
+	"hanzo.ai/vfs/internal/blake3"
 
 	"crypto/aes"
 	"crypto/cipher"
@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/journal"
 )
 
 // The journal is the node's own disk (docs/journal.md), and what it holds is what a

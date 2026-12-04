@@ -2,7 +2,7 @@ package vfs
 
 import (
 	"encoding/binary"
-	"github.com/hanzoai/vfs/internal/blake3"
+	"hanzo.ai/vfs/internal/blake3"
 )
 
 // Chunk sizes. A file's bytes are cut into content-defined chunks between

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 // A foreign file named like a segment whose bytes 4..8 are zeros and parts of

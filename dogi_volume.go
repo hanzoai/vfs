@@ -17,7 +17,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // PackLifetimeClassifier maps write-time observable file metadata to a target

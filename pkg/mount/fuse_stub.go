@@ -8,7 +8,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // Mount returns a build-tag error. Build with `-tags fuse` to enable.

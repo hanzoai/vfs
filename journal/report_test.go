@@ -8,8 +8,8 @@ import (
 	"hash/crc32"
 	"testing"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 // threeSegments: records 1 to 3, 4 to 6, 7 to 9 in three segments, the marks lost.

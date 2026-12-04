@@ -10,8 +10,8 @@ import (
 	"github.com/luxfi/age"
 	"github.com/zeebo/blake3"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/fence"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/fence"
 )
 
 // forgeWith seals plain||tag(key) to the public recipient only, the way a party that holds

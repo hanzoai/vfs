@@ -2,7 +2,7 @@
 
 package mount_test
 
-import "github.com/hanzoai/vfs/internal/mounttest"
+import "hanzo.ai/vfs/internal/mounttest"
 
 // The helpers every mount test uses live in internal/mounttest, which also serves
 // the tests of packages that run something else on a mount.

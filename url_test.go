@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanzoai/vfs/pkg/backend"
-	_ "github.com/hanzoai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs/pkg/backend"
+	_ "hanzo.ai/vfs/pkg/backend/s3"
 )
 
 // TestBackendURLSecretNotInErrors: credentials do not travel in a backend URL,

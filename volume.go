@@ -14,9 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/fence"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/fence"
 )
 
 var (

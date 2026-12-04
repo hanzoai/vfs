@@ -8,8 +8,8 @@ import (
 	"io/fs"
 	"sort"
 
-	"github.com/hanzoai/vfs/internal/blake3"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/internal/blake3"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // Verify answers one question about a committed Head: does every object it reaches still

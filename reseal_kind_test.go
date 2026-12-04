@@ -8,7 +8,7 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // Reseal without a place opens the Head "with the key alone, ignoring the context" (SPEC 5.4,

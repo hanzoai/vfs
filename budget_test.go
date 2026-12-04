@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // TestObjectBudget150GiB checks the cost of a 100,000 file, 150 GiB tree without

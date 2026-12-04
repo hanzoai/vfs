@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hanzoai/vfs/internal/blake3"
-	"github.com/hanzoai/vfs/internal/bufpool"
+	"hanzo.ai/vfs/internal/blake3"
+	"hanzo.ai/vfs/internal/bufpool"
 )
 
 // The cache below has the shape of the engine's chunk cache: get returns the

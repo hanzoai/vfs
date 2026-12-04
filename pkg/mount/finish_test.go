@@ -9,8 +9,8 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // TestFinishCommitsWhatTheMountWrote: the end of a mount is one flush. A kernel mount
