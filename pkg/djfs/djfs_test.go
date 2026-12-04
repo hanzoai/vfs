@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
-	"github.com/hanzoai/vfs/pkg/djfs"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
+	"hanzo.ai/vfs/pkg/djfs"
 )
 
 type stepClock struct {

@@ -7,8 +7,8 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 // Crash during recovery. The PR explores the crash states of a workload

@@ -11,8 +11,8 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/fence"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/fence"
 )
 
 // ---- a reference decoder written from SPEC 1 and 5.1 alone ----------------------------------

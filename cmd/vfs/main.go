@@ -26,11 +26,11 @@ import (
 	"github.com/luxfi/age"
 	"github.com/spf13/cobra"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/pkg/backend"
-	_ "github.com/hanzoai/vfs/pkg/backend/file" // registers file://
-	_ "github.com/hanzoai/vfs/pkg/backend/s3"   // registers s3://
-	"github.com/hanzoai/vfs/pkg/mount"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/pkg/backend"
+	_ "hanzo.ai/vfs/pkg/backend/file" // registers file://
+	_ "hanzo.ai/vfs/pkg/backend/s3"   // registers s3://
+	"hanzo.ai/vfs/pkg/mount"
 )
 
 var version = "dev"

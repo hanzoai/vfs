@@ -41,7 +41,7 @@ import (
 	"bazil.org/fuse"
 	bzfs "bazil.org/fuse/fs"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // Mount mounts vol at mountpoint and serves until ctx is cancelled or the kernel

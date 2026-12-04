@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hanzoai/vfs/pkg/cost"
+	"hanzo.ai/vfs/pkg/cost"
 )
 
 func main() {

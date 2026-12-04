@@ -13,7 +13,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // TenantBackend wraps a vfs backend.Backend for one sandbox tenant, routing

@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/pkg/backend"
-	_ "github.com/hanzoai/vfs/pkg/backend/file"
-	"github.com/hanzoai/vfs/pkg/wsbuffer"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/pkg/backend"
+	_ "hanzo.ai/vfs/pkg/backend/file"
+	"hanzo.ai/vfs/pkg/wsbuffer"
 	"github.com/luxfi/age"
 )
 

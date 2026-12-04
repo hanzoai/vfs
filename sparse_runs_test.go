@@ -15,7 +15,7 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 func newHybridKey(t testing.TB) *age.HybridIdentity {

@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 func put(t testing.TB, d *crash.Disk, name string, size int64, content []byte) {

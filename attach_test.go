@@ -5,8 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // TestAttachAfterALostClaimNeedsAHigherRound: the claim lands and its reply is lost as

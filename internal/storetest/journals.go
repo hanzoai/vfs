@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/journal"
 )
 
 var (

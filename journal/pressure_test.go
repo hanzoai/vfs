@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 // Backpressure: as the journal fills, Append slows; when it is full, Append

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // A copy of a Volume keeps the Volume's id: every shard and chunk is sealed to it. Two places

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // TestTreeForcedCuts: the shipped tree test uses 5-byte values, so a node

@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	s3be "github.com/hanzoai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	s3be "hanzo.ai/vfs/pkg/backend/s3"
 )
 
 func TestCancelledS3RequestsAreNotFaults(t *testing.T) {

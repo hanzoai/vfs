@@ -19,11 +19,11 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/backend/s3"
-	"github.com/hanzoai/vfs/pkg/fence"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs/pkg/fence"
 )
 
 func TestParaSyncFullAndDeltaCorrectness(t *testing.T) {

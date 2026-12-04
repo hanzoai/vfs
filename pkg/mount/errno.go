@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // blockSize is the st_blksize the mount reports. It is only a hint to callers

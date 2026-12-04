@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/fence"
-	"github.com/hanzoai/vfs/pkg/sysspec"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/fence"
+	"hanzo.ai/vfs/pkg/sysspec"
 )
 
 func sysSpecCommitHead(h Head) sysspec.CommitHead {

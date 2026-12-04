@@ -11,11 +11,11 @@ import (
 	"os"
 	"time"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/aiturbo"
-	"github.com/hanzoai/vfs/pkg/backend"
-	_ "github.com/hanzoai/vfs/pkg/backend/file"
-	s3be "github.com/hanzoai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/aiturbo"
+	"hanzo.ai/vfs/pkg/backend"
+	_ "hanzo.ai/vfs/pkg/backend/file"
+	s3be "hanzo.ai/vfs/pkg/backend/s3"
 )
 
 func openBenchBackend(ctx context.Context, kind, s3Endpoint, s3Bucket, prefix, accessKey, secretKey string) (backend.Backend, func(), error) {

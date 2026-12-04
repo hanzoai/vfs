@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/backend/s3"
-	"github.com/hanzoai/vfs/pkg/most"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs/pkg/most"
 )
 
 func openS3At(t testing.TB, srv *storetest.S3, prefix string) backend.Backend {

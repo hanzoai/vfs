@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // Run is the conformance suite: what every Backend must do, in particular the

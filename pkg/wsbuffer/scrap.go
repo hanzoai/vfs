@@ -41,7 +41,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/journal"
 )
 
 // errStopped is returned by a write that arrives after the file was closed.

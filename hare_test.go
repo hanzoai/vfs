@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/hare"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/hare"
 )
 
 // TestHARE32LiveSandboxesFairnessAndIsolation attaches real VFS v2 journaled

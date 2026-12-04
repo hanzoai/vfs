@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/journal"
 )
 
 // open returns the layer over the operating system's files in a fresh directory.

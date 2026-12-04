@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/journal"
 )
 
 var child = flag.String("journal.child", "", "internal: run the helper of the tracing tests on this directory")

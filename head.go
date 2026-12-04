@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"github.com/hanzoai/vfs/internal/blake3"
+	"hanzo.ai/vfs/internal/blake3"
 )
 
 // headKey is the one mutable object of a Volume. Everything else is written

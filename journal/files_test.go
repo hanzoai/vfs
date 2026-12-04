@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 func ctxWithCancel() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) }

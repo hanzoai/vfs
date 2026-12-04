@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // fakeCAS is an in-process model of a keyed object store's atomic conditional

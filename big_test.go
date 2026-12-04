@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // discard keeps heads and shards and throws packs away (counting their bytes),

@@ -11,8 +11,8 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // stalledVolume is a Volume whose publication has started and whose store has stopped answering,

@@ -8,7 +8,7 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/internal/storetest"
+	"hanzo.ai/vfs/internal/storetest"
 )
 
 // SPEC 5.1: the Tail is fields [tag][length][value] with strictly increasing tags. A reader

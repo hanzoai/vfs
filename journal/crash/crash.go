@@ -21,7 +21,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/journal"
 )
 
 // Sector is the unit a write may be torn at.

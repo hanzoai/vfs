@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
-	_ "github.com/hanzoai/vfs/pkg/backend/file"
-	s3be "github.com/hanzoai/vfs/pkg/backend/s3"
-	"github.com/hanzoai/vfs/pkg/fence"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
+	_ "hanzo.ai/vfs/pkg/backend/file"
+	s3be "hanzo.ai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs/pkg/fence"
 )
 
 func openS3HTTPBackend(t *testing.T, bucket, prefix string) (*storetest.S3, backend.Backend) {

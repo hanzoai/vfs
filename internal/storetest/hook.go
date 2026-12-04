@@ -3,7 +3,7 @@ package storetest
 import (
 	"context"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // Hook wraps a backend to inject failures or stop a process at a chosen write.

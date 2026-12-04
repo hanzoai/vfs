@@ -8,9 +8,9 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/fence"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/fence"
 )
 
 // SPEC 5.1 and 9: the `head` object is at most 65,536 bytes, and a writer MUST NOT write a longer one.

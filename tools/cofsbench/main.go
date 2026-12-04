@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hanzoai/vfs/pkg/cofs"
+	"hanzo.ai/vfs/pkg/cofs"
 )
 
 func main() {

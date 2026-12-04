@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"github.com/hanzoai/vfs/internal/blake3"
+	"hanzo.ai/vfs/internal/blake3"
 	"sort"
 	"sync"
 )

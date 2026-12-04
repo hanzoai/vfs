@@ -28,7 +28,7 @@ import (
 	hs3 "github.com/hanzos3/go"
 	"github.com/hanzos3/go/pkg/credentials"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 func init() {

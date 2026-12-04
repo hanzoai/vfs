@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // Mem is an in-memory backend. Versions are the MD5 of the content, as an S3

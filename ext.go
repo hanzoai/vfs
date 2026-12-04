@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/hanzoai/vfs/internal/blake3"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/internal/blake3"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // Extension objects (SPECIFICATION 3.1) are what a feature keeps beside the tree of a

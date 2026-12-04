@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // extObject is where the Volume keeps the object of an extension under a key.

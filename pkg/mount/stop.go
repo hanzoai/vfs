@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 const (

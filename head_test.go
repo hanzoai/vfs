@@ -9,8 +9,8 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/fence"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/fence"
 )
 
 // docs/journal.md has the publisher commit "the Head carrying g", the highest journal

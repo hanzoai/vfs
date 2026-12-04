@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanzoai/vfs/internal/bufpool"
+	"hanzo.ai/vfs/internal/bufpool"
 )
 
 // Budget bounds the memory a process holds for changes the store does not have yet: the

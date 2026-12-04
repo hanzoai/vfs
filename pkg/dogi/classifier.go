@@ -26,7 +26,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // Mode identifies whether the canonical vfs.Volume packer runs with single-stream

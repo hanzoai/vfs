@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/hanzoai/vfs/journal"
+	"hanzo.ai/vfs/journal"
 )
 
 // Nothing may run two journals on one directory: a restarted daemon beside one

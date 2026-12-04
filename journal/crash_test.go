@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hanzoai/vfs/journal"
-	"github.com/hanzoai/vfs/journal/crash"
+	"hanzo.ai/vfs/journal"
+	"hanzo.ai/vfs/journal/crash"
 )
 
 // The crash tests run a workload once on a crash.Disk, which logs every write,

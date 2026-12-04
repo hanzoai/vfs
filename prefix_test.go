@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend/s3"
 )
 
 func prefixed(t *testing.T, srv *storetest.Real, prefix string) backend.Backend {

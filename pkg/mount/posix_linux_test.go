@@ -19,7 +19,7 @@ import (
 	"github.com/luxfi/age"
 	"golang.org/x/sys/unix"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 var bg = context.Background()

@@ -15,9 +15,9 @@ import (
 	"bazil.org/fuse"
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // TestInterruptIsEINTR: a cancelled context, however deep the Volume wrapped it, is

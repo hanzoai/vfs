@@ -49,7 +49,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 var (

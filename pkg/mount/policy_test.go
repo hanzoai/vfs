@@ -12,9 +12,9 @@ import (
 	"bazil.org/fuse"
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // holdsMeta holds the first read of a shard until released, as a slow store does, and then

@@ -19,7 +19,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/hanzoai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/backend"
 )
 
 // BackendStore is a Store backed by a vfs backend.Backend.

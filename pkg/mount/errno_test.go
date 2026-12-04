@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/hanzoai/vfs"
+	"hanzo.ai/vfs"
 )
 
 // TestErrnoMapping: what a Volume says is what the kernel is told, wrapped or not. A Volume

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/hanzoai/sqlite"
+	_ "hanzo.ai/sqlite"
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs/internal/mounttest"
+	"hanzo.ai/vfs/internal/mounttest"
 )
 
 // TestMountChild is the server process of the mount tests (see internal/mounttest).

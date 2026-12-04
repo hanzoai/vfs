@@ -5,7 +5,7 @@ package mount_test
 import (
 	"bytes"
 	"errors"
-	"github.com/hanzoai/vfs/internal/mounttest"
+	"hanzo.ai/vfs/internal/mounttest"
 	"os"
 	"path/filepath"
 	"syscall"

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
-	s3be "github.com/hanzoai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
+	s3be "hanzo.ai/vfs/pkg/backend/s3"
 )
 
 // The edge of the single-request bound: exactly 64 MiB, one below, one above.

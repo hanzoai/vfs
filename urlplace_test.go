@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanzoai/vfs/pkg/backend"
-	_ "github.com/hanzoai/vfs/pkg/backend/file"
-	_ "github.com/hanzoai/vfs/pkg/backend/s3"
-	s3be "github.com/hanzoai/vfs/pkg/backend/s3"
+	"hanzo.ai/vfs/pkg/backend"
+	_ "hanzo.ai/vfs/pkg/backend/file"
+	_ "hanzo.ai/vfs/pkg/backend/s3"
+	s3be "hanzo.ai/vfs/pkg/backend/s3"
 )
 
 // the two ways to name an S3 place give one string; a relative directory gives an absolute one.

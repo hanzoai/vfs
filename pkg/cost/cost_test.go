@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/vfs/pkg/cost"
+	"hanzo.ai/vfs/pkg/cost"
 )
 
 func TestFromBenchmark_ProducesPositiveCosts(t *testing.T) {

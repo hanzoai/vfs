@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hanzoai/vfs/pkg/sysspec"
+	"hanzo.ai/vfs/pkg/sysspec"
 )
 
 func main() {

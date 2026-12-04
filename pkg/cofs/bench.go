@@ -15,9 +15,9 @@ import (
 
 	"github.com/luxfi/age"
 
-	"github.com/hanzoai/vfs"
-	"github.com/hanzoai/vfs/pkg/backend"
-	_ "github.com/hanzoai/vfs/pkg/backend/file"
+	"hanzo.ai/vfs"
+	"hanzo.ai/vfs/pkg/backend"
+	_ "hanzo.ai/vfs/pkg/backend/file"
 )
 
 // ProbeBackend wraps a backend.Backend to count GET requests and optionally

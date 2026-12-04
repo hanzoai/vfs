@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hanzoai/vfs/pkg/hare"
+	"hanzo.ai/vfs/pkg/hare"
 )
 
 func main() {

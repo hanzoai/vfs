@@ -22,10 +22,10 @@ import (
 
 	"golang.org/x/crypto/chacha20poly1305"
 
-	"github.com/hanzoai/vfs/internal/blake3"
-	"github.com/hanzoai/vfs/internal/storetest"
-	"github.com/hanzoai/vfs/pkg/backend"
-	"github.com/hanzoai/vfs/pkg/most"
+	"hanzo.ai/vfs/internal/blake3"
+	"hanzo.ai/vfs/internal/storetest"
+	"hanzo.ai/vfs/pkg/backend"
+	"hanzo.ai/vfs/pkg/most"
 )
 
 // aeadCipher is an authenticated ChaCha20-Poly1305 Cipher for pkg/most unit tests
