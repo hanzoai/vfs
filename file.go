@@ -630,11 +630,12 @@ func (h *File) Sync(ctx context.Context) error {
 // Close releases the handle. It makes no request and changes nothing but the count of
 // holders: what the handle wrote is in the Volume's memory and journal whether it is
 // closed or not. The last handle of a file that was unlinked takes the file with it.
+// Calling Close more than once returns fs.ErrClosed (os.ErrClosed).
 func (h *File) Close() error {
 	h.v.mu.Lock()
 	defer h.v.mu.Unlock()
 	if h.closed {
-		return nil
+		return fs.ErrClosed
 	}
 	h.closed = true
 	h.f.refs--

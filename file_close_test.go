@@ -3,7 +3,11 @@ package vfs_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
+	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"hanzo.ai/vfs"
@@ -35,13 +39,13 @@ func TestFileDoubleClose(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Closing h1 twice must be idempotent and must not decrement h2's refcount
-		// or discard the orphan's live layer while h2 is still open.
+		// Closing h1 twice must return os.ErrClosed (fs.ErrClosed) and must not
+		// decrement h2's refcount or discard the orphan's live layer while h2 is open.
 		if err := h1.Close(); err != nil {
 			t.Fatalf("first h1.Close: %v", err)
 		}
-		if err := h1.Close(); err != nil {
-			t.Fatalf("second h1.Close: %v", err)
+		if err := h1.Close(); !errors.Is(err, os.ErrClosed) || !errors.Is(err, fs.ErrClosed) {
+			t.Fatalf("second h1.Close = %v, want os.ErrClosed", err)
 		}
 
 		st, err := h2.Stat(ctx)
@@ -87,15 +91,30 @@ func TestFileDoubleClose(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		const callers = 8
+		var succeeded, alreadyClosed atomic.Int32
 		var wg sync.WaitGroup
-		for range 8 {
+		for range callers {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_ = h1.Close()
+				switch err := h1.Close(); {
+				case err == nil:
+					succeeded.Add(1)
+				case errors.Is(err, os.ErrClosed):
+					alreadyClosed.Add(1)
+				default:
+					t.Errorf("unexpected h1.Close error: %v", err)
+				}
 			}()
 		}
 		wg.Wait()
+		if got := succeeded.Load(); got != 1 {
+			t.Fatalf("concurrent h1.Close succeeded %d times, want 1", got)
+		}
+		if got := alreadyClosed.Load(); got != callers-1 {
+			t.Fatalf("concurrent h1.Close returned os.ErrClosed %d times, want %d", got, callers-1)
+		}
 
 		got := make([]byte, len(want))
 		if _, err := h2.ReadAt(ctx, got, 0); err != nil {
