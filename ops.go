@@ -126,6 +126,13 @@ func (v *Volume) Lookup(ctx context.Context, dir InodeID, name string) (Inode, e
 	err := v.view(ctx, func(ctx context.Context) error {
 		id, _, err := v.entry(ctx, dir, name)
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				if d, serr := v.stat(ctx, dir); serr == nil && !d.IsDir() {
+					return fmt.Errorf("%w: inode %d", ErrNotDir, dir)
+				} else if serr != nil && !errors.Is(serr, fs.ErrNotExist) {
+					return serr
+				}
+			}
 			return err
 		}
 		in, err = v.attrs(ctx, id)
@@ -396,15 +403,18 @@ func (v *Volume) Remove(ctx context.Context, dir InodeID, name string) error {
 		return err
 	}
 	_, err := v.mutate(ctx, func(ctx context.Context) (*change, error) {
+		parent, err := v.stat(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		if !parent.IsDir() {
+			return nil, fmt.Errorf("%w: inode %d", ErrNotDir, dir)
+		}
 		id, _, err := v.entry(ctx, dir, name)
 		if err != nil {
 			return nil, err
 		}
 		in, err := v.stat(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		parent, err := v.stat(ctx, dir)
 		if err != nil {
 			return nil, err
 		}

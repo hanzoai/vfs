@@ -36,14 +36,6 @@ func (v *Volume) Rename(ctx context.Context, oldDir InodeID, oldName string, new
 		return fmt.Errorf("%w: rename flags %#x", fs.ErrInvalid, uint32(flags))
 	}
 	_, err := v.mutate(ctx, func(ctx context.Context) (*change, error) {
-		srcID, _, err := v.entry(ctx, oldDir, oldName)
-		if err != nil {
-			return nil, err
-		}
-		src, err := v.stat(ctx, srcID)
-		if err != nil {
-			return nil, err
-		}
 		od, err := v.stat(ctx, oldDir)
 		if err != nil {
 			return nil, err
@@ -56,6 +48,14 @@ func (v *Volume) Rename(ctx context.Context, oldDir InodeID, oldName string, new
 		}
 		if !od.IsDir() || !nd.IsDir() {
 			return nil, fmt.Errorf("%w: a rename between inodes %d and %d", ErrNotDir, oldDir, newDir)
+		}
+		srcID, _, err := v.entry(ctx, oldDir, oldName)
+		if err != nil {
+			return nil, err
+		}
+		src, err := v.stat(ctx, srcID)
+		if err != nil {
+			return nil, err
 		}
 		dstID, _, err := v.entry(ctx, newDir, newName)
 		switch {
