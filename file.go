@@ -129,8 +129,9 @@ func (f *fileState) unsettled() bool { return f.changed || f.fz != nil }
 
 // File is an open file. Its methods are safe for concurrent use.
 type File struct {
-	v *Volume
-	f *fileState
+	v      *Volume
+	f      *fileState
+	closed bool // guarded by v.mu
 }
 
 // Open opens a regular file for reading and writing. Writes are visible to every
@@ -632,6 +633,10 @@ func (h *File) Sync(ctx context.Context) error {
 func (h *File) Close() error {
 	h.v.mu.Lock()
 	defer h.v.mu.Unlock()
+	if h.closed {
+		return nil
+	}
+	h.closed = true
 	h.f.refs--
 	if h.f.refs == 0 {
 		if h.f.orphan {
