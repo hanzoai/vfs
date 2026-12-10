@@ -80,12 +80,14 @@ func (s *SQLiteDB) DB() *sql.DB {
 }
 
 // Snapshot returns a consistent, WAL-checkpointed copy of the whole database as
-// bytes. Concurrent with ongoing reads/writes.
+// bytes. Concurrent with ongoing reads/writes; serialized against Restore/Close.
 func (s *SQLiteDB) Snapshot(ctx context.Context) ([]byte, error) {
 	s.mu.RLock()
-	db := s.db
-	s.mu.RUnlock()
-	return snapshotConn(ctx, db, filepath.Dir(s.path))
+	defer s.mu.RUnlock()
+	if s.db == nil {
+		return nil, fmt.Errorf("replica: snapshot: %w", os.ErrClosed)
+	}
+	return snapshotConn(ctx, s.db, filepath.Dir(s.path))
 }
 
 // SnapshotFile returns a consistent snapshot of the SQLite database at path
@@ -111,9 +113,9 @@ func snapshotConn(ctx context.Context, db *sql.DB, dir string) ([]byte, error) {
 	tmpPath := tmp.Name()
 	_ = tmp.Close()
 	defer os.Remove(tmpPath)
-	// VACUUM INTO forces a checkpoint and writes one consistent copy. The temp
-	// path is a literal (created by us), so this is not an injection surface.
-	if _, err := db.ExecContext(ctx, "VACUUM INTO '"+tmpPath+"'"); err != nil {
+	// VACUUM INTO forces a checkpoint and writes one consistent copy. Bind
+	// tmpPath as a parameter so directories containing single quotes succeed.
+	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", tmpPath); err != nil {
 		return nil, fmt.Errorf("replica: vacuum into: %w", err)
 	}
 	data, err := os.ReadFile(tmpPath)
@@ -153,6 +155,9 @@ func RestoreFile(path string, data []byte) error {
 func (s *SQLiteDB) Restore(ctx context.Context, data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return fmt.Errorf("replica: restore: %w", os.ErrClosed)
+	}
 
 	// Close our handle, swap the file via the shared primitive, reopen.
 	if err := s.db.Close(); err != nil {
