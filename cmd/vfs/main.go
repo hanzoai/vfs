@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 	"github.com/spf13/cobra"
 
 	"hanzo.ai/vfs"

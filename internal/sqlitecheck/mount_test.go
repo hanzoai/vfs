@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	_ "hanzo.ai/sqlite"
-	"github.com/luxfi/age"
+	"lux.network/age"
 
 	"hanzo.ai/vfs/internal/mounttest"
 )

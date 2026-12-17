@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 )
 
 // TestMountChild is the server process of the mount tests: the test binary run again

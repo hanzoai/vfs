@@ -18,7 +18,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 
 	"hanzo.ai/vfs/journal"
 	"hanzo.ai/vfs/pkg/backend"

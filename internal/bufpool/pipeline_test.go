@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 
 	"hanzo.ai/vfs/internal/blake3"
 	"hanzo.ai/vfs/internal/bufpool"

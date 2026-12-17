@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 )
 
 // signaler sends SIGURG, the signal Go's runtime preempts with, to the threads of the

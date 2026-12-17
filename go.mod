@@ -6,13 +6,13 @@ require (
 	bazil.org/fuse v0.0.0-20230120002735-62a210ff1fd5
 	github.com/hanzos3/go v1.0.0
 	github.com/jacobsa/fuse v0.0.0-20260302145937-f1ba38d60fdf
-	github.com/luxfi/age v1.6.0
 	github.com/spf13/cobra v1.10.2
 	github.com/zeebo/blake3 v0.2.4
 	golang.org/x/crypto v0.52.0
 	golang.org/x/sys v0.47.0
 	hanzo.ai/sqlite v0.5.12
 	lukechampine.com/blake3 v1.4.1
+	lux.network/age v1.6.1
 )
 
 require (

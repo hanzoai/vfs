@@ -11,7 +11,7 @@ import (
 	"hanzo.ai/vfs/internal/blake3"
 	"io"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 )
 
 // Cipher seals and opens every object a Volume writes: chunks, metadata shards

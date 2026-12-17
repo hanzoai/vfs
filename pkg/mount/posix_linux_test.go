@@ -16,7 +16,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 	"golang.org/x/sys/unix"
 
 	"hanzo.ai/vfs"

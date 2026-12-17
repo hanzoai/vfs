@@ -7,7 +7,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 	"github.com/zeebo/blake3"
 
 	"hanzo.ai/vfs/internal/storetest"

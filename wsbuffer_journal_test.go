@@ -18,7 +18,7 @@ import (
 	"hanzo.ai/vfs/pkg/backend"
 	_ "hanzo.ai/vfs/pkg/backend/file"
 	"hanzo.ai/vfs/pkg/wsbuffer"
-	"github.com/luxfi/age"
+	"lux.network/age"
 )
 
 // layers collects the Disks a Config.Disk hands out: a Volume opens one per journal directory

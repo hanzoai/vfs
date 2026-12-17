@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 
 	"hanzo.ai/vfs"
 	"hanzo.ai/vfs/internal/storetest"

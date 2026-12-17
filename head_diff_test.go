@@ -9,7 +9,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/luxfi/age"
+	"lux.network/age"
 
 	"hanzo.ai/vfs/internal/storetest"
 	"hanzo.ai/vfs/pkg/fence"
