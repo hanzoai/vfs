@@ -23,8 +23,8 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"lux.network/age"
 	"github.com/spf13/cobra"
+	"lux.network/age"
 
 	"hanzo.ai/vfs"
 	"hanzo.ai/vfs/pkg/backend"

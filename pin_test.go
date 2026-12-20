@@ -11,8 +11,8 @@ import (
 	"regexp"
 	"testing"
 
-	"lux.network/age"
 	"github.com/zeebo/blake3"
+	"lux.network/age"
 
 	"hanzo.ai/vfs/internal/storetest"
 )
