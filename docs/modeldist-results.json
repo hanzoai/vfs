@@ -1,0 +1,23 @@
+{
+  "chunk_count": 512,
+  "chunk_p50_ms": 12.982699,
+  "chunk_p95_ms": 21.980852,
+  "chunk_p99_ms": 36.260775,
+  "chunk_size_bytes": 4194304,
+  "cold_elapsed_ms": 9567.07,
+  "cold_throughput_mib_s": 214.06761280646464,
+  "cold_ttft_ms": 17.031,
+  "completion_rate_pct": 100,
+  "model_bytes": 2147483648,
+  "origin_bytes_read": 0,
+  "origin_removed": true,
+  "provider_a_bytes": 1434451968,
+  "provider_b_bytes": 1434451968,
+  "provider_c_bytes": 1426063360,
+  "publish_3mirrors_ms": 19467.689,
+  "resume_bandwidth_pct": 50,
+  "resume_bytes_saved": 1073741824,
+  "resume_chunks_reused": 256,
+  "resume_network_bytes": 1073741824,
+  "trust_vectors_detected": "12/12 (100%)"
+}
