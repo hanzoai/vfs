@@ -22,6 +22,7 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 	"lux.network/age"
@@ -406,7 +407,49 @@ A backup is a copy to another place; a restore is a copy of the backup to a new 
 	for _, c := range []*cobra.Command{put, mountCmd, reseal} {
 		c.Flags().Uint64Var(&round, "round", 0, "the Round to claim the Volume at; must exceed the last one used")
 	}
-	root.AddCommand(keygen, initCmd, put, get, ls, stats, reseal, copyCmd, mountCmd)
+	var (
+		gcGrace       time.Duration
+		gcDryRun      bool
+		gcConcurrency int
+	)
+	gcCmd := &cobra.Command{
+		Use:   "gc",
+		Short: "Reclaim unreachable metadata shards and packs older than --grace (online mark-and-sweep)",
+		Args:  cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			cfg, err := config(0)
+			if err != nil {
+				return err
+			}
+			defer cfg.Backend.Close()
+			r, err := vfs.Collect(ctx, cfg, vfs.CollectOptions{
+				Grace:       gcGrace,
+				DryRun:      gcDryRun,
+				Concurrency: gcConcurrency,
+			})
+			if err != nil {
+				return err
+			}
+			mode := ""
+			if r.DryRun {
+				mode = " (dry-run)"
+			}
+			fmt.Fprintf(stdout, "commit:       %d\nstore time:   %s\ngrace:        %s\nlive:         %d shards, %d packs (%d bytes)\nreclaimed:    %d shards, %d packs (%d bytes)%s\nskipped:      %d young (%d bytes)\nunknown:      %d\n",
+				r.Seq, r.StoreTime.UTC().Format(time.RFC3339), r.Grace,
+				r.LiveShards, r.LivePacks, r.LiveBytes,
+				r.ReclaimedShards, r.ReclaimedPacks, r.ReclaimedBytes, mode,
+				r.SkippedYoung, r.SkippedYoungBytes, len(r.Unknown))
+			for _, u := range r.Unknown {
+				fmt.Fprintf(stdout, "  unknown key: %s\n", u)
+			}
+			return nil
+		},
+	}
+	gcCmd.Flags().DurationVar(&gcGrace, "grace", vfs.DefaultGrace, "minimum store-clock age of unmarked objects before deletion")
+	gcCmd.Flags().BoolVar(&gcDryRun, "dry-run", false, "mark and report reclaimable objects without deleting anything")
+	gcCmd.Flags().IntVar(&gcConcurrency, "concurrency", 8, "parallel delete workers during sweep")
+
+	root.AddCommand(keygen, initCmd, put, get, ls, stats, reseal, copyCmd, gcCmd, mountCmd)
 	return root.ExecuteContext(ctx)
 }
 
