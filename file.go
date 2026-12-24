@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"hanzo.ai/vfs/pkg/readahead"
 )
 
 // small is the largest file stored whole in a metadata record. Larger files are
@@ -129,9 +131,11 @@ func (f *fileState) unsettled() bool { return f.changed || f.fz != nil }
 
 // File is an open file. Its methods are safe for concurrent use.
 type File struct {
-	v      *Volume
-	f      *fileState
-	closed bool // guarded by v.mu
+	v        *Volume
+	f        *fileState
+	closed   bool // guarded by v.mu
+	ra       *readahead.Tracker
+	coalesce readahead.CoalescePolicy
 }
 
 // Open opens a regular file for reading and writing. Writes are visible to every
@@ -153,7 +157,12 @@ func (v *Volume) Open(ctx context.Context, ino InodeID) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &File{v: v, f: f}, nil
+	return &File{
+		v:        v,
+		f:        f,
+		ra:       readahead.NewTracker(readahead.DefaultPolicy()),
+		coalesce: readahead.DefaultCoalescePolicy(),
+	}, nil
 }
 
 // state returns the file's state, loading it from the tree on first use. mu is held.
@@ -208,6 +217,32 @@ func (h *File) Stat(ctx context.Context) (Inode, error) {
 	return in, err
 }
 
+// SetReadAhead configures adaptive sequential read-ahead and pack range-request
+// coalescing for this file handle.
+func (h *File) SetReadAhead(pol readahead.Policy, coalesce readahead.CoalescePolicy) {
+	h.v.mu.Lock()
+	prev := h.ra
+	h.ra = readahead.NewTracker(pol)
+	h.coalesce = coalesce
+	h.v.mu.Unlock()
+	if prev != nil {
+		prev.Close()
+	}
+}
+
+// DisableReadAhead disables background sequential prefetch and pack range-request
+// coalescing on this file handle (useful for A/B benchmarks and baselines).
+func (h *File) DisableReadAhead() {
+	h.v.mu.Lock()
+	prev := h.ra
+	h.ra = nil
+	h.coalesce = readahead.CoalescePolicy{MaxChunksPerSpan: 1}
+	h.v.mu.Unlock()
+	if prev != nil {
+		prev.Close()
+	}
+}
+
 // ReadAt reads up to len(p) bytes at off. Like io.ReaderAt it returns io.EOF
 // with the bytes it has when the file ends inside the range.
 func (h *File) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
@@ -215,12 +250,29 @@ func (h *File) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
 		return 0, fmt.Errorf("%w: negative offset %d", fs.ErrInvalid, off)
 	}
 	v := h.v
-	n, root, pieces, err := h.planRead(p, uint64(off))
+	n, root, pieces, prefetchIDs, ra, coal, err := h.planRead(p, uint64(off))
 	if err != nil {
 		return 0, err
 	}
-	if err := v.fetch(ctx, root, pieces, p); err != nil {
+	if err := v.fetchWithPolicy(ctx, root, pieces, p, coal); err != nil {
 		return 0, err
+	}
+	if len(prefetchIDs) > 0 && ra != nil && ctx.Err() == nil {
+		var missing []chunkID
+		for _, id := range prefetchIDs {
+			if _, ok := v.chunks.get(id); !ok {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) > 0 {
+			v.acquireRoot(root)
+			if !ra.Start(ctx, func(pctx context.Context) {
+				defer v.releaseRoot(root)
+				v.prefetchChunks(pctx, root, missing, coal)
+			}) {
+				v.releaseRoot(root)
+			}
+		}
 	}
 	if n < len(p) {
 		return n, io.EOF
@@ -228,20 +280,43 @@ func (h *File) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
 	return n, nil
 }
 
-func (h *File) planRead(p []byte, off uint64) (int, ref, []piece, error) {
+func (h *File) planRead(p []byte, off uint64) (int, ref, []piece, []chunkID, *readahead.Tracker, readahead.CoalescePolicy, error) {
 	v := h.v
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	if h.f.gone {
-		return 0, none, nil, fs.ErrNotExist
+		return 0, none, nil, nil, nil, readahead.CoalescePolicy{}, fs.ErrNotExist
 	}
 	if off >= h.f.size {
-		return 0, none, nil, io.EOF
+		return 0, none, nil, nil, nil, readahead.CoalescePolicy{}, io.EOF
 	}
 	b := h.f.body()
 	root := v.root
+	ra := h.ra
+	coal := h.coalesce
 	n, pieces := b.plan(p, off)
-	return n, root, pieces, nil
+
+	var prefetchIDs []chunkID
+	if ra != nil && n > 0 && len(b.ext) > 1 {
+		if d := ra.Observe(off, uint64(n)); d.Trigger {
+			idx := sort.Search(len(b.ext), func(i int) bool { return b.ext[i].end() > d.FromOffset })
+			var bytesQueued int64
+			var lastEnd uint64
+			for i := idx; i < len(b.ext) && len(prefetchIDs) < d.MaxChunks; i++ {
+				e := b.ext[i]
+				if bytesQueued > 0 && bytesQueued+int64(e.end()-e.off) > d.BudgetBytes {
+					break
+				}
+				prefetchIDs = append(prefetchIDs, e.id)
+				bytesQueued += int64(e.end() - e.off)
+				lastEnd = e.end()
+			}
+			if lastEnd > 0 {
+				ra.MarkPrefetched(lastEnd)
+			}
+		}
+	}
+	return n, root, pieces, prefetchIDs, ra, coal, nil
 }
 
 // body is a file's content as of one moment: the settled content and the layers over it,
@@ -363,16 +438,35 @@ func join(rs []run) []run {
 // fetch fills p with the bytes of pieces, reading the chunks (from the cache, or the
 // store) at the tree whose root is given. No lock is held.
 func (v *Volume) fetch(ctx context.Context, root ref, pieces []piece, p []byte) error {
-	if len(pieces) > 0 {
-		v.acquireRoot(root)
-		defer v.releaseRoot(root)
+	return v.fetchWithPolicy(ctx, root, pieces, p, readahead.DefaultCoalescePolicy())
+}
+
+func (v *Volume) fetchWithPolicy(ctx context.Context, root ref, pieces []piece, p []byte, pol readahead.CoalescePolicy) error {
+	if len(pieces) == 0 {
+		return nil
+	}
+	v.acquireRoot(root)
+	defer v.releaseRoot(root)
+	if len(pieces) == 1 || pol.MaxChunksPerSpan <= 1 {
+		for _, pc := range pieces {
+			plain, err := v.getChunk(ctx, root, pc.id)
+			if err != nil {
+				return err
+			}
+			copy(p[pc.to:pc.to+pc.n], plain[pc.at:])
+		}
+		return nil
+	}
+	ids := make([]chunkID, len(pieces))
+	for i, pc := range pieces {
+		ids[i] = pc.id
+	}
+	chunks, err := v.fetchChunks(ctx, root, ids, pol)
+	if err != nil {
+		return err
 	}
 	for _, pc := range pieces {
-		plain, err := v.getChunk(ctx, root, pc.id)
-		if err != nil {
-			return err
-		}
-		copy(p[pc.to:pc.to+pc.n], plain[pc.at:])
+		copy(p[pc.to:pc.to+pc.n], chunks[pc.id][pc.at:])
 	}
 	return nil
 }
@@ -633,11 +727,13 @@ func (h *File) Sync(ctx context.Context) error {
 // Calling Close more than once returns fs.ErrClosed (os.ErrClosed).
 func (h *File) Close() error {
 	h.v.mu.Lock()
-	defer h.v.mu.Unlock()
 	if h.closed {
+		h.v.mu.Unlock()
 		return fs.ErrClosed
 	}
 	h.closed = true
+	ra := h.ra
+	h.ra = nil
 	h.f.refs--
 	if h.f.refs == 0 {
 		if h.f.orphan {
@@ -650,6 +746,10 @@ func (h *File) Close() error {
 		} else if !h.f.unsettled() {
 			delete(h.v.files, h.f.ino)
 		}
+	}
+	h.v.mu.Unlock()
+	if ra != nil {
+		ra.Close()
 	}
 	return nil
 }
