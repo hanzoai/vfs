@@ -1,0 +1,9 @@
+mode,open_handles,unlinked_handles,acked_fsyncs,lost_fsyncs,handles_preserved,unlinked_preserved,recovery_p50_ms,recovery_p95_ms,steady_fsync_us,fence_reject_pct
+baseline_no_rec,1,1,1,0,0,0,216.155,246.783,900.20,0.0
+ananke_recovery,1,1,1,0,1,1,168.674,172.741,1969.20,100.0
+baseline_no_rec,10,2,10,0,0,0,248.673,272.149,111.34,0.0
+ananke_recovery,10,2,10,0,10,2,172.537,198.147,846.50,100.0
+baseline_no_rec,50,10,50,0,0,0,253.540,277.218,65.40,0.0
+ananke_recovery,50,10,50,0,50,10,176.149,185.415,1750.94,100.0
+baseline_no_rec,100,20,100,0,0,0,235.734,283.271,52.24,0.0
+ananke_recovery,100,20,100,0,100,20,180.159,191.515,1329.73,100.0

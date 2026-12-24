@@ -38,6 +38,12 @@ import (
 // FUSESupported reports whether this binary was built with kernel FUSE mount support.
 func FUSESupported() bool { return true }
 
+// MountWithRecovery mounts vol on macOS. Full SCM_RIGHTS FUSE daemon recovery is
+// currently wired on Linux; on macOS this delegates to Mount.
+func MountWithRecovery(ctx context.Context, vol *vfs.Volume, mountpoint string, _ *RecoveryController) error {
+	return Mount(ctx, vol, mountpoint)
+}
+
 // Mount mounts vol at mountpoint and serves until ctx is cancelled or the kernel
 // unmounts it, then flushes the Volume. The caller owns vol and closes it.
 func Mount(ctx context.Context, vol *vfs.Volume, mountpoint string) error {

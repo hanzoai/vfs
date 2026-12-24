@@ -27,3 +27,8 @@ func MountWithOptions(_ context.Context, _ *vfs.Volume, _ string, opts Options) 
 	}
 	return fmt.Errorf("mount: this binary was built without FUSE support — use `make build-fuse` or `go build -tags fuse`")
 }
+
+// MountWithRecovery returns a build-tag error. Build with `-tags fuse` to enable.
+func MountWithRecovery(_ context.Context, _ *vfs.Volume, _ string, _ *RecoveryController) error {
+	return fmt.Errorf("mount: this binary was built without FUSE support — use `make build-fuse` or `go build -tags fuse`")
+}

@@ -58,6 +58,18 @@ func Mount(ctx context.Context, vol *vfs.Volume, mountpoint string) error {
 // MountWithOptions mounts vol at mountpoint applying the workload cache profile
 // and optional readiness callback in opts.
 func MountWithOptions(ctx context.Context, vol *vfs.Volume, mountpoint string, opts Options) error {
+	return mountInternal(ctx, vol, mountpoint, opts, nil)
+}
+
+// MountWithRecovery mounts vol at mountpoint with Ananke-style transparent
+// recovery tracking (generation fencing, open-handle checkpointing with O_TRUNC
+// stripped on replay, unlinked-open orphan shadows, and request idempotence).
+// Passing a nil rec behaves identically to Mount.
+func MountWithRecovery(ctx context.Context, vol *vfs.Volume, mountpoint string, rec *RecoveryController) error {
+	return mountInternal(ctx, vol, mountpoint, Options{}, rec)
+}
+
+func mountInternal(ctx context.Context, vol *vfs.Volume, mountpoint string, opts Options, rec *RecoveryController) error {
 	if vol == nil {
 		return errors.New("mount: Volume required")
 	}
@@ -94,7 +106,7 @@ func MountWithOptions(ctx context.Context, vol *vfs.Volume, mountpoint string, o
 	// must go on while the end of the mount waits for its holders.
 	base, end := context.WithCancel(context.WithoutCancel(ctx))
 	defer end()
-	sess := newSession(base, vol)
+	sess := newSessionWithRecovery(base, vol, rec)
 	sess.settings = settings
 	served := make(chan error, 1)
 	go func() { served <- bzfs.New(conn, nil).Serve(&root{s: sess}) }()
@@ -134,16 +146,38 @@ type session struct {
 	vol      *vfs.Volume
 	base     context.Context
 	settings ProfileSettings
+	rec      *RecoveryController
+	gen      uint64
 
 	mu    sync.Mutex
 	nodes map[vfs.InodeID]*node // the nodes the kernel holds, by inode
 }
 
 func newSession(base context.Context, vol *vfs.Volume) *session {
+	return newSessionWithRecovery(base, vol, nil)
+}
+
+func newSessionWithRecovery(base context.Context, vol *vfs.Volume, rec *RecoveryController) *session {
 	if base == nil || vol == nil {
 		panic("mount: a session needs a context and a Volume")
 	}
-	return &session{vol: vol, base: base, settings: ProfileDefault.Settings()}
+	var gen uint64
+	if rec != nil {
+		gen = rec.Generation()
+		if gen == 0 {
+			if g, err := rec.AdvanceGeneration(); err == nil {
+				gen = g
+			}
+		}
+	}
+	return &session{vol: vol, base: base, settings: ProfileDefault.Settings(), rec: rec, gen: gen}
+}
+
+func (s *session) checkGen() error {
+	if s.rec == nil {
+		return nil
+	}
+	return s.rec.CheckGeneration(s.gen)
 }
 
 // root is the file system.
@@ -208,6 +242,18 @@ func (n *node) Forget() {
 
 // handle returns the handle of a file opened on this mount.
 func (s *session) handle(f *vfs.File) *handle { return &handle{s: s, file: f} }
+
+func (s *session) trackedHandle(f *vfs.File, ino vfs.InodeID, flags uint32) (*handle, error) {
+	h := &handle{s: s, file: f}
+	if s.rec != nil {
+		id, err := s.rec.TrackOpen(s.gen, ino, flags)
+		if err != nil {
+			return nil, err
+		}
+		h.id = id
+	}
+	return h, nil
+}
 
 var (
 	_ bzfs.Node               = (*node)(nil)
@@ -314,8 +360,16 @@ func (n *node) Mkdir(ctx context.Context, req *fuse.MkdirRequest) (bzfs.Node, er
 
 func (n *node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.CreateResponse) (bzfs.Node, bzfs.Handle, error) {
 	ctx = context.WithoutCancel(ctx) // no request is answered EINTR: see errno.go
+	if err := n.s.checkGen(); err != nil {
+		return nil, nil, errno(err)
+	}
 	in, f, err := create(ctx, n.s.vol, n.ino, req.Name, req.Mode, uint32(req.Flags), creator(req.Header))
 	if err != nil {
+		return nil, nil, errno(err)
+	}
+	h, err := n.s.trackedHandle(f, in.ID, uint32(req.Flags))
+	if err != nil {
+		_ = f.Close()
 		return nil, nil, errno(err)
 	}
 	attr(&resp.Attr, in)
@@ -326,12 +380,36 @@ func (n *node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 	} else if n.s.settings.KeepCache {
 		resp.Flags |= fuse.OpenKeepCache
 	}
-	return n.s.node(in.ID), n.s.handle(f), nil
+	return n.s.node(in.ID), h, nil
 }
 
 func (n *node) Remove(ctx context.Context, req *fuse.RemoveRequest) error {
 	ctx = context.WithoutCancel(ctx) // no request is answered EINTR: see errno.go
-	return errno(n.s.vol.Remove(ctx, n.ino, req.Name))
+	if err := n.s.checkGen(); err != nil {
+		return errno(err)
+	}
+	var unlinkedIno vfs.InodeID
+	var snap []byte
+	if n.s.rec != nil {
+		if in, err := n.s.vol.Lookup(ctx, n.ino, req.Name); err == nil && !in.IsDir() && in.Nlink <= 1 {
+			unlinkedIno = in.ID
+			if f, err := n.s.vol.Open(ctx, in.ID); err == nil {
+				if in.Size > 0 && in.Size <= 64<<20 {
+					buf := make([]byte, in.Size)
+					rn, _ := f.ReadAt(ctx, buf, 0)
+					snap = buf[:rn]
+				}
+				_ = f.Close()
+			}
+		}
+	}
+	if err := n.s.vol.Remove(ctx, n.ino, req.Name); err != nil {
+		return errno(err)
+	}
+	if n.s.rec != nil && unlinkedIno != 0 {
+		_ = n.s.rec.TrackUnlink(n.s.gen, unlinkedIno, snap)
+	}
+	return nil
 }
 
 // Rename moves an entry, atomically. The kernel has made the checks that need the whole
@@ -435,6 +513,9 @@ func (n *node) Setattr(ctx context.Context, req *fuse.SetattrRequest, resp *fuse
 
 func (n *node) Open(ctx context.Context, req *fuse.OpenRequest, resp *fuse.OpenResponse) (bzfs.Handle, error) {
 	ctx = context.WithoutCancel(ctx) // no request is answered EINTR: see errno.go
+	if err := n.s.checkGen(); err != nil {
+		return nil, errno(err)
+	}
 	in, err := n.s.vol.Stat(ctx, n.ino)
 	if err != nil {
 		return nil, errno(err)
@@ -456,7 +537,12 @@ func (n *node) Open(ctx context.Context, req *fuse.OpenRequest, resp *fuse.OpenR
 	} else if n.s.settings.KeepCache {
 		resp.Flags |= fuse.OpenKeepCache
 	}
-	return n.s.handle(f), nil
+	h, err := n.s.trackedHandle(f, n.ino, uint32(req.Flags))
+	if err != nil {
+		_ = f.Close()
+		return nil, errno(err)
+	}
+	return h, nil
 }
 
 // Fsync makes what the file depends on durable in the journal, and waits for nothing else:
@@ -464,13 +550,26 @@ func (n *node) Open(ctx context.Context, req *fuse.OpenRequest, resp *fuse.OpenR
 // do not restart it (errno.go).
 func (n *node) Fsync(ctx context.Context, _ *fuse.FsyncRequest) error {
 	ctx = context.WithoutCancel(ctx) // no request is answered EINTR: see errno.go
-	return errno(n.s.vol.SyncInode(ctx, n.ino))
+	if err := n.s.checkGen(); err != nil {
+		return errno(err)
+	}
+	if err := n.s.vol.SyncInode(ctx, n.ino); err != nil {
+		return errno(err)
+	}
+	if n.s.rec != nil {
+		if err := n.s.rec.TrackFsync(n.s.gen, n.ino); err != nil {
+			return errno(err)
+		}
+	}
+	return nil
 }
 
 // handle is an open file.
 type handle struct {
-	s    *session
-	file *vfs.File
+	s      *session
+	file   *vfs.File
+	id     uint64
+	orphan *OrphanHandle
 }
 
 var (
@@ -485,6 +584,14 @@ var (
 func (h *handle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fuse.ReadResponse) error {
 	// The work of a read is the mount's, not the request's (errno.go).
 	buf := make([]byte, req.Size)
+	if h.orphan != nil {
+		n, err := h.orphan.ReadAt(buf, req.Offset)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return errno(err)
+		}
+		resp.Data = buf[:n]
+		return nil
+	}
 	n, err := h.file.ReadAt(h.s.base, buf, req.Offset)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return errno(err)
@@ -495,9 +602,33 @@ func (h *handle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fuse.Rea
 
 func (h *handle) Write(ctx context.Context, req *fuse.WriteRequest, resp *fuse.WriteResponse) error {
 	ctx = context.WithoutCancel(ctx) // no request is answered EINTR: see errno.go
+	if err := h.s.checkGen(); err != nil {
+		return errno(err)
+	}
+	if h.orphan != nil {
+		n, err := h.orphan.WriteAt(req.Data, req.Offset)
+		if err != nil {
+			return errno(err)
+		}
+		resp.Size = n
+		return nil
+	}
+	if h.s.rec != nil && req.Header.ID != 0 {
+		prev, hit, err := h.s.rec.BeginRequest(h.s.gen, uint64(req.Header.ID), "write", vfs.InodeID(req.Header.Node), req.Offset, len(req.Data))
+		if err != nil {
+			return errno(err)
+		}
+		if hit {
+			resp.Size = prev.ResultSize
+			return nil
+		}
+	}
 	n, err := h.file.WriteAt(ctx, req.Data, req.Offset)
 	if err != nil {
 		return errno(err)
+	}
+	if h.s.rec != nil && req.Header.ID != 0 {
+		_ = h.s.rec.CompleteRequest(h.s.gen, uint64(req.Header.ID), vfs.InodeID(req.Header.Node), n)
 	}
 	resp.Size = n
 	return nil
@@ -514,5 +645,11 @@ func (h *handle) FAllocate(ctx context.Context, req *fuse.FAllocateRequest) erro
 func (h *handle) Flush(context.Context, *fuse.FlushRequest) error { return nil }
 
 func (h *handle) Release(context.Context, *fuse.ReleaseRequest) error {
+	if h.s.rec != nil && h.id != 0 {
+		_ = h.s.rec.TrackRelease(h.s.gen, h.id)
+	}
+	if h.file == nil {
+		return nil
+	}
 	return errno(h.file.Close())
 }
