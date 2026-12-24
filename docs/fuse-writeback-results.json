@@ -1,0 +1,38 @@
+{
+  "burst_mib": 256,
+  "close_sync_s3_puts": 0,
+  "cpus": 8,
+  "fsync_iters": 200,
+  "fsync_mean_ratio_vs_plain": 1.0184528222847005,
+  "fsync_p50_ratio_vs_plain": 0.8423920320530648,
+  "fuse_non_writeback_128kib": {
+    "burst_buffered_gb_s": 0.3443044711402587,
+    "burst_synced_gb_s": 0.3435424142553134,
+    "fsync_p50_us": 91.756,
+    "fsync_p95_us": 118.238,
+    "fsync_p99_us": 161.116,
+    "fsync_mean_us": 85.12442500000002
+  },
+  "fuse_writeback_1mib": {
+    "burst_buffered_gb_s": 0.17446806235003953,
+    "burst_synced_gb_s": 0.1541160514051274,
+    "fsync_p50_us": 81.787,
+    "fsync_p95_us": 152.062,
+    "fsync_p99_us": 329.438,
+    "fsync_mean_us": 99.16833499999997
+  },
+  "go_version": "go1.27.3",
+  "hip": "HIP-1342",
+  "issue": "hanzoai/vfs#13",
+  "kernel": "Linux 6.12.115+",
+  "max_observed_write_bytes": 1048576,
+  "plain_local_disk": {
+    "burst_buffered_gb_s": 2.2849265887237356,
+    "burst_synced_gb_s": 0.967991714479556,
+    "fsync_p50_us": 97.089,
+    "fsync_p95_us": 104.086,
+    "fsync_p99_us": 125.338,
+    "fsync_mean_us": 97.37155500000004
+  },
+  "sha256_sentinel": "c8a4f9cb6d0a3ba541823787b14cf86cc74a8fe685d99acb9859c463fbfccb12"
+}
