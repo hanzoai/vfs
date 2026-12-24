@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"hanzo.ai/vfs/pkg/backend"
 )
@@ -142,46 +143,95 @@ func (g *group) wait() error {
 }
 
 // flights makes concurrent requests for the same key share one call: the first runs
-// fn, the others wait for its result. A caller whose own context is alive does not
-// take the first caller's cancellation for an answer; it asks again.
+// fn, the others wait for its result. The shared fetch runs under a detached context
+// that is canceled only when every waiting caller cancels its own context, so one
+// caller timing out does not abort the backend fetch for other live readers.
 type flights[K comparable, V any] struct {
-	mu sync.Mutex
-	m  map[K]*flight[V]
+	mu     sync.Mutex
+	m      map[K]*flight[V]
+	calls  atomic.Uint64 // backend fetches started
+	shared atomic.Uint64 // concurrent callers coalesced onto an in-flight fetch
 }
 
 type flight[V any] struct {
-	done chan struct{}
-	v    V
-	err  error
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	v       V
+	err     error
 }
 
-func (f *flights[K, V]) do(ctx context.Context, k K, fn func() (V, error)) (V, error) {
+func (f *flights[K, V]) stats() (calls, shared uint64) {
+	return f.calls.Load(), f.shared.Load()
+}
+
+func (f *flights[K, V]) do(ctx context.Context, k K, fn func(context.Context) (V, error)) (V, error) {
+	if err := ctx.Err(); err != nil {
+		var zero V
+		return zero, err
+	}
 	for {
 		f.mu.Lock()
 		if f.m == nil {
 			f.m = map[K]*flight[V]{}
 		}
 		if c, ok := f.m[k]; ok {
+			c.waiters++
 			f.mu.Unlock()
+			f.shared.Add(1)
 			select {
 			case <-c.done:
+				if c.err != nil && (errors.Is(c.err, context.Canceled) || errors.Is(c.err, context.DeadlineExceeded)) && ctx.Err() == nil {
+					continue
+				}
+				return c.v, c.err
 			case <-ctx.Done():
+				f.mu.Lock()
+				c.waiters--
+				if c.waiters == 0 {
+					c.cancel()
+				}
+				f.mu.Unlock()
 				var zero V
 				return zero, ctx.Err()
 			}
+		}
+		fetchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		c := &flight[V]{
+			done:    make(chan struct{}),
+			cancel:  cancel,
+			waiters: 1,
+		}
+		f.m[k] = c
+		f.mu.Unlock()
+		f.calls.Add(1)
+
+		go func() {
+			defer func() {
+				cancel()
+				f.mu.Lock()
+				delete(f.m, k)
+				f.mu.Unlock()
+				close(c.done)
+			}()
+			c.v, c.err = fn(fetchCtx)
+		}()
+
+		select {
+		case <-c.done:
 			if c.err != nil && (errors.Is(c.err, context.Canceled) || errors.Is(c.err, context.DeadlineExceeded)) && ctx.Err() == nil {
 				continue
 			}
 			return c.v, c.err
+		case <-ctx.Done():
+			f.mu.Lock()
+			c.waiters--
+			if c.waiters == 0 {
+				c.cancel()
+			}
+			f.mu.Unlock()
+			var zero V
+			return zero, ctx.Err()
 		}
-		c := &flight[V]{done: make(chan struct{})}
-		f.m[k] = c
-		f.mu.Unlock()
-		c.v, c.err = fn()
-		f.mu.Lock()
-		delete(f.m, k)
-		f.mu.Unlock()
-		close(c.done)
-		return c.v, c.err
 	}
 }
