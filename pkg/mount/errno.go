@@ -68,6 +68,8 @@ func errno(err error) error {
 		return syscall.EROFS
 	case errors.Is(err, vfs.ErrFull):
 		return syscall.ENOSPC
+	case errors.Is(err, ErrStaleGeneration):
+		return syscall.ESTALE
 	case errors.Is(err, context.Canceled):
 		// Only the end of the mount cancels a context here (see below): nobody is
 		// waiting for the answer.
