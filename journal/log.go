@@ -502,7 +502,9 @@ func (j *Journal) Reclaim() error {
 	var drops []*slot
 	j.mu.Lock()
 	j.segs = append(j.segs[:0], j.segs[n:]...)
+	var freed int64
 	for _, s := range old {
+		freed += s.end
 		j.held -= s.end
 		s.first, s.last, s.end = 0, 0, 0
 		if s.size != j.segment {
@@ -512,6 +514,10 @@ func (j *Journal) Reclaim() error {
 		}
 		j.free = append(j.free, s)
 	}
+	j.stats.ReclaimedSegments += uint64(len(old))
+	if freed > 0 {
+		j.stats.ReclaimedBytes += uint64(freed)
+	}
 	j.refill()
 	j.mu.Unlock()
 	for _, s := range drops {
@@ -520,4 +526,25 @@ func (j *Journal) Reclaim() error {
 		}
 	}
 	return nil
+}
+
+// Reclaimable reports how many published segments and bytes are currently
+// eligible for Reclaim without doing any I/O.
+func (j *Journal) Reclaimable() (segments int, bytes int64) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.err != nil {
+		return 0, 0
+	}
+	n := 0
+	for n+1 < len(j.segs) && j.segs[n].last <= min(j.published, j.written) {
+		n++
+	}
+	for n > 0 && !(j.segs[n].first != 0 && j.segs[n].first <= j.written) {
+		n--
+	}
+	for i := 0; i < n; i++ {
+		bytes += j.segs[i].end
+	}
+	return n, bytes
 }

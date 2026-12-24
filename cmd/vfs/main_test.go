@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func vfsRun(t *testing.T, stdin string, args ...string) (string, error) {
@@ -213,5 +214,68 @@ func TestCLICopy(t *testing.T) {
 	}
 	if _, err := vfsRun(t, key, "put", "--backend="+rs, "--round=1", in, "/after"); err != nil {
 		t.Fatalf("the restored Volume cannot be written: %v", err)
+	}
+}
+
+func TestCLIGC(t *testing.T) {
+	dir := t.TempDir()
+	storeDir := filepath.Join(dir, "store")
+	be := "--backend=file://" + storeDir
+
+	key, err := vfsRun(t, "", "keygen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vfsRun(t, key, "init", be); err != nil {
+		t.Fatal(err)
+	}
+
+	src1 := filepath.Join(dir, "v1.bin")
+	src2 := filepath.Join(dir, "v2.bin")
+	data1 := bytes.Repeat([]byte("version-one-"), 20_000)
+	data2 := bytes.Repeat([]byte("version-two-"), 20_000)
+	if err := os.WriteFile(src1, data1, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src2, data2, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vfsRun(t, key, "put", be, "--round=1", src1, "/data.bin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vfsRun(t, key, "put", be, "--round=2", src2, "/data.bin"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Backdate all meta/ and pack/ files so unreachable v1 objects are older than --grace.
+	old := time.Now().Add(-10 * time.Minute)
+	for _, sub := range []string{"meta", "pack"} {
+		_ = filepath.WalkDir(filepath.Join(storeDir, sub), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				_ = os.Chtimes(p, old, old)
+			}
+			return nil
+		})
+	}
+
+	dryOut, err := vfsRun(t, key, "gc", be, "--grace=1m", "--dry-run")
+	if err != nil {
+		t.Fatalf("gc --dry-run failed: %v", err)
+	}
+	if !strings.Contains(dryOut, "(dry-run)") || strings.Contains(dryOut, "reclaimed:    0 shards, 0 packs") {
+		t.Fatalf("unexpected gc --dry-run output:\n%s", dryOut)
+	}
+
+	gcOut, err := vfsRun(t, key, "gc", be, "--grace=1m")
+	if err != nil {
+		t.Fatalf("gc failed: %v", err)
+	}
+	if strings.Contains(gcOut, "(dry-run)") || strings.Contains(gcOut, "reclaimed:    0 shards, 0 packs") {
+		t.Fatalf("unexpected gc output:\n%s", gcOut)
+	}
+
+	got, err := vfsRun(t, key, "get", be, "/data.bin")
+	if err != nil || got != string(data2) {
+		t.Fatalf("get after gc returned %d bytes, err=%v; want %d", len(got), err, len(data2))
 	}
 }

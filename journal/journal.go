@@ -176,10 +176,12 @@ type Record struct {
 
 // Stats count what the journal did, for metrics and benchmarks.
 type Stats struct {
-	Records uint64 // records appended
-	Bytes   uint64 // bytes appended, record headers included
-	Waited  uint64 // Sync calls that had to wait
-	Rounds  uint64 // local syncs (one per group)
+	Records           uint64 // records appended
+	Bytes             uint64 // bytes appended, record headers included
+	Waited            uint64 // Sync calls that had to wait
+	Rounds            uint64 // local syncs (one per group)
+	ReclaimedSegments uint64 // published segments recycled by Reclaim
+	ReclaimedBytes    uint64 // bytes freed by Reclaim
 	// Groups[i] counts rounds that released n waiters with bits.Len(n) == i,
 	// the last bucket taking every larger group.
 	Groups [12]uint64
