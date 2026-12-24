@@ -185,3 +185,47 @@ func (f *flights[K, V]) do(ctx context.Context, k K, fn func() (V, error)) (V, e
 		return c.v, c.err
 	}
 }
+
+// claimBatch registers keys not already in flight as owned by the caller and
+// returns already-in-flight entries in wait. The caller MUST call resolve for
+// every key in owned so no waiter blocks forever.
+func (f *flights[K, V]) claimBatch(keys []K) (owned map[K]*flight[V], wait map[K]*flight[V]) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.m == nil {
+		f.m = map[K]*flight[V]{}
+	}
+	for _, k := range keys {
+		if _, dup := owned[k]; dup {
+			continue
+		}
+		if _, dup := wait[k]; dup {
+			continue
+		}
+		if c, ok := f.m[k]; ok {
+			if wait == nil {
+				wait = map[K]*flight[V]{}
+			}
+			wait[k] = c
+			continue
+		}
+		c := &flight[V]{done: make(chan struct{})}
+		f.m[k] = c
+		if owned == nil {
+			owned = map[K]*flight[V]{}
+		}
+		owned[k] = c
+	}
+	return owned, wait
+}
+
+// resolve completes an owned flight and removes it from the in-flight table.
+func (f *flights[K, V]) resolve(k K, c *flight[V], v V, err error) {
+	c.v, c.err = v, err
+	f.mu.Lock()
+	if f.m[k] == c {
+		delete(f.m, k)
+	}
+	f.mu.Unlock()
+	close(c.done)
+}
