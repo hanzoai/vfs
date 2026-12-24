@@ -37,6 +37,7 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 
 	"bazil.org/fuse"
 	bzfs "bazil.org/fuse/fs"
@@ -48,7 +49,27 @@ import (
 // unmounts it, then flushes the Volume. The caller owns vol and closes it. When ctx is
 // cancelled the mount commits, is unmounted, and if something holds it open is detached
 // after a few seconds, so that Mount returns within a bounded time (stop.go).
+// MountOptions tunes FUSE kernel attribute and entry caching for a single-writer
+// fenced Volume (HIP-1345, CETOFS). Zero values use safe 1s single-writer defaults.
+type MountOptions struct {
+	EntryValid time.Duration
+	AttrValid  time.Duration
+}
+
+const (
+	defaultEntryValid = time.Second
+	defaultAttrValid  = time.Second
+)
+
 func Mount(ctx context.Context, vol *vfs.Volume, mountpoint string) error {
+	return MountWithOptions(ctx, vol, mountpoint, MountOptions{
+		EntryValid: defaultEntryValid,
+		AttrValid:  defaultAttrValid,
+	})
+}
+
+// MountWithOptions mounts vol at mountpoint with explicit FUSE cache timeouts.
+func MountWithOptions(ctx context.Context, vol *vfs.Volume, mountpoint string, opts MountOptions) error {
 	if vol == nil {
 		return errors.New("mount: Volume required")
 	}
@@ -70,6 +91,8 @@ func Mount(ctx context.Context, vol *vfs.Volume, mountpoint string) error {
 	base, end := context.WithCancel(context.WithoutCancel(ctx))
 	defer end()
 	sess := newSession(base, vol)
+	sess.entryValid = opts.EntryValid
+	sess.attrValid = opts.AttrValid
 	served := make(chan error, 1)
 	go func() { served <- bzfs.New(conn, nil).Serve(&root{s: sess}) }()
 	var serveErr error
@@ -105,8 +128,10 @@ func detach(mountpoint string) error {
 // own context. It is built only by newSession, which refuses a nil context: the work of a
 // read runs on base, and a store client panics on a nil parent the first time it is used.
 type session struct {
-	vol  *vfs.Volume
-	base context.Context
+	vol        *vfs.Volume
+	base       context.Context
+	entryValid time.Duration
+	attrValid  time.Duration
 
 	mu    sync.Mutex
 	nodes map[vfs.InodeID]*node // the nodes the kernel holds, by inode
@@ -184,7 +209,7 @@ func (s *session) handle(f *vfs.File) *handle { return &handle{s: s, file: f} }
 
 var (
 	_ bzfs.Node               = (*node)(nil)
-	_ bzfs.NodeStringLookuper = (*node)(nil)
+	_ bzfs.NodeRequestLookuper = (*node)(nil)
 	_ bzfs.HandleReadDirAller = (*node)(nil)
 	_ bzfs.NodeMkdirer        = (*node)(nil)
 	_ bzfs.NodeCreater        = (*node)(nil)
@@ -247,15 +272,28 @@ func (n *node) Attr(ctx context.Context, a *fuse.Attr) error {
 		return errno(err)
 	}
 	attr(a, in)
+	if n.s.attrValid > 0 {
+		a.Valid = n.s.attrValid
+	}
 	return nil
 }
 
-func (n *node) Lookup(ctx context.Context, name string) (bzfs.Node, error) {
+// Lookup implements NodeRequestLookuper so the inode attributes already loaded
+// by Volume.Lookup populate resp.Attr directly, avoiding a redundant follow-up
+// Volume.Stat call on every lookup (HIP-1345, CETOFS).
+func (n *node) Lookup(ctx context.Context, req *fuse.LookupRequest, resp *fuse.LookupResponse) (bzfs.Node, error) {
 	ctx, done := patient(ctx)
 	defer done()
-	in, err := n.s.vol.Lookup(ctx, n.ino, name)
+	in, err := n.s.vol.Lookup(ctx, n.ino, req.Name)
 	if err != nil {
 		return nil, errno(err)
+	}
+	attr(&resp.Attr, in)
+	if n.s.entryValid > 0 {
+		resp.EntryValid = n.s.entryValid
+	}
+	if n.s.attrValid > 0 {
+		resp.Attr.Valid = n.s.attrValid
 	}
 	return n.s.node(in.ID), nil
 }

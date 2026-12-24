@@ -376,7 +376,7 @@ func TestLookedUpFileReadsOnTheMountContext(t *testing.T) {
 	}
 	root := newSession(bg, v2).node(vfs.RootInode)
 	// What the kernel does for open("/f"): LOOKUP, OPEN, READ.
-	found, err := root.Lookup(bg, "f")
+	found, err := root.Lookup(bg, &fuse.LookupRequest{Name: "f"}, &fuse.LookupResponse{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestLookedUpFileReadsOnTheMountContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dir.(*node).Lookup(bg, "nothing"); err == nil {
+	if _, err := dir.(*node).Lookup(bg, &fuse.LookupRequest{Name: "nothing"}, &fuse.LookupResponse{}); err == nil {
 		t.Fatal("a lookup in a new directory found a file that is not there")
 	}
 }

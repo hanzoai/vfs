@@ -42,10 +42,10 @@ func TestRenameLinkSymlinkReadlink(t *testing.T) {
 	if err := root.Rename(bg, &fuse.RenameRequest{OldName: "f", NewName: "g"}, d); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := root.Lookup(bg, "f"); err != syscall.ENOENT {
+	if _, err := root.Lookup(bg, &fuse.LookupRequest{Name: "f"}, &fuse.LookupResponse{}); err != syscall.ENOENT {
 		t.Fatalf("the old name: %v", err)
 	}
-	g, err := d.(*node).Lookup(bg, "g")
+	g, err := d.(*node).Lookup(bg, &fuse.LookupRequest{Name: "g"}, &fuse.LookupResponse{})
 	if err != nil || g.(*node).ino != f.ino {
 		t.Fatalf("the new name: %v %v", g, err)
 	}
