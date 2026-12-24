@@ -180,17 +180,61 @@ func (p *packed) finish() {
 	}
 }
 
+func (v *Volume) chunkNS() []byte {
+	ns := make([]byte, 1+len(v.id))
+	ns[0] = 'c'
+	copy(ns[1:], v.id[:])
+	return ns
+}
+
+// readChunkPiece reads pc.n bytes of chunk pc.id starting at pc.at into dst.
+// Tier 1 checks the in-memory RAM LRU; Tier 2 performs an authenticated sub-chunk
+// pread directly from the local NVMe disk cache (1.0x disk read amplification,
+// zero backend GETs); Tier 3 coalesces cold misses via singleflight.
+func (v *Volume) readChunkPiece(ctx context.Context, root ref, pc piece, dst []byte) error {
+	if plain, ok := v.chunks.get(pc.id); ok {
+		v.t.sh.getTier().metrics.chunkRAMHits.Add(1)
+		copy(dst, plain[pc.at:pc.at+uint64(pc.n)])
+		return nil
+	}
+	if dc := v.t.sh.diskCache(); dc != nil {
+		if _, ok := dc.GetRange(v.chunkNS(), pc.id[:], int64(pc.at), dst); ok {
+			return nil
+		}
+	}
+	plain, err := v.getChunk(ctx, root, pc.id)
+	if err != nil {
+		return err
+	}
+	copy(dst, plain[pc.at:pc.at+uint64(pc.n)])
+	return nil
+}
+
 // getChunk returns the plaintext of a chunk, checked against its id, reading the chunk
 // table of the tree whose root is given. No lock is held: callers that miss the same
 // chunk share one fetch.
 func (v *Volume) getChunk(ctx context.Context, root ref, id chunkID) ([]byte, error) {
 	if p, ok := v.chunks.get(id); ok {
+		v.t.sh.getTier().metrics.chunkRAMHits.Add(1)
 		return p, nil
 	}
-	return v.fills.do(ctx, id, func() ([]byte, error) { return v.fetchChunk(ctx, root, id) })
+	return v.fills.do(ctx, id, func(fetchCtx context.Context) ([]byte, error) {
+		return v.fetchChunk(fetchCtx, root, id)
+	})
 }
 
 func (v *Volume) fetchChunk(ctx context.Context, root ref, id chunkID) ([]byte, error) {
+	if p, ok := v.chunks.get(id); ok {
+		v.t.sh.getTier().metrics.chunkRAMHits.Add(1)
+		return p, nil
+	}
+	dc := v.t.sh.diskCache()
+	if dc != nil {
+		if plain, ok := dc.Get(v.chunkNS(), id[:]); ok {
+			v.chunks.add(id, plain, int64(len(plain)))
+			return plain, nil
+		}
+	}
 	rec, ok, err := v.t.get(ctx, root, keyChunk(id))
 	if err != nil {
 		return nil, err
@@ -209,12 +253,17 @@ func (v *Volume) fetchChunk(ctx context.Context, root ref, id chunkID) ([]byte, 
 		}
 		return nil, fmt.Errorf("vfs: read chunk %x: %w", id[:6], err)
 	}
+	v.t.sh.getTier().metrics.chunkBackendGETs.Add(1)
+	v.t.sh.getTier().metrics.chunkBackendBytes.Add(uint64(len(frame)))
 	plain, err := unseal(v.c, chunkAAD(v.id, id), frame)
 	if err != nil {
 		return nil, fmt.Errorf("vfs: open chunk %x: %w", id[:6], err)
 	}
 	if sumChunk(plain) != id {
 		return nil, fmt.Errorf("%w: chunk %x does not hash to its id", ErrCorrupt, id[:6])
+	}
+	if dc != nil {
+		dc.Put(v.chunkNS(), id[:], plain)
 	}
 	v.chunks.add(id, plain, int64(len(plain)))
 	return plain, nil

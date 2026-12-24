@@ -368,11 +368,9 @@ func (v *Volume) fetch(ctx context.Context, root ref, pieces []piece, p []byte) 
 		defer v.releaseRoot(root)
 	}
 	for _, pc := range pieces {
-		plain, err := v.getChunk(ctx, root, pc.id)
-		if err != nil {
+		if err := v.readChunkPiece(ctx, root, pc, p[pc.to:pc.to+pc.n]); err != nil {
 			return err
 		}
-		copy(p[pc.to:pc.to+pc.n], plain[pc.at:])
 	}
 	return nil
 }

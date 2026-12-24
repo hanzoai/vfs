@@ -74,6 +74,14 @@ type shards struct {
 	cache *lru[ref, *node]
 	read  *flights[ref, *node] // one fetch for every caller that misses the same shard
 	up    *uploader            // when set, store hands the write to it and returns at once
+	tier  *diskTier            // shared local NVMe disk cache and observability counters
+}
+
+func (s *shards) shardNS() []byte {
+	ns := make([]byte, 1+len(s.aad))
+	ns[0] = 's'
+	copy(ns[1:], s.aad)
+	return ns
 }
 
 // maxShard bounds what a read will accept for a shard: a node ends at nodeMax, by
@@ -108,6 +116,7 @@ func absent(err error) (ref, bool) {
 
 func (s *shards) load(ctx context.Context, r ref) (*node, error) {
 	if n, ok := s.cache.get(r); ok {
+		s.getTier().metrics.shardRAMHits.Add(1)
 		return n, nil
 	}
 	if ctx.Value(localKey{}) != nil {
@@ -116,10 +125,28 @@ func (s *shards) load(ctx context.Context, r ref) (*node, error) {
 	if s.read == nil {
 		return s.fetch(ctx, r)
 	}
-	return s.read.do(ctx, r, func() (*node, error) { return s.fetch(ctx, r) })
+	return s.read.do(ctx, r, func(fetchCtx context.Context) (*node, error) { return s.fetch(fetchCtx, r) })
 }
 
 func (s *shards) fetch(ctx context.Context, r ref) (*node, error) {
+	if n, ok := s.cache.get(r); ok {
+		s.getTier().metrics.shardRAMHits.Add(1)
+		return n, nil
+	}
+	dc := s.diskCache()
+	if dc != nil {
+		if sealed, ok := dc.Get(s.shardNS(), r[:]); ok {
+			if blake3.Sum(sealed) == r {
+				if plain, err := unseal(s.c, s.aad, sealed); err == nil {
+					if n, err := decodeNode(plain); err == nil {
+						s.cache.add(r, n, n.size+int64(48*len(n.keys)))
+						return n, nil
+					}
+				}
+			}
+			dc.Delete(s.shardNS(), r[:])
+		}
+	}
 	sealed, _, err := s.be.Get(ctx, shardKey(r), maxShard)
 	if err != nil {
 		if errors.Is(err, backend.ErrNotFound) {
@@ -127,6 +154,8 @@ func (s *shards) fetch(ctx context.Context, r ref) (*node, error) {
 		}
 		return nil, fmt.Errorf("vfs: read shard %x: %w", r[:6], err)
 	}
+	s.getTier().metrics.shardBackendGETs.Add(1)
+	s.getTier().metrics.shardBackendBytes.Add(uint64(len(sealed)))
 	if blake3.Sum(sealed) != r {
 		return nil, fmt.Errorf("%w: shard %x does not hash to its name", ErrCorrupt, r[:6])
 	}
@@ -137,6 +166,9 @@ func (s *shards) fetch(ctx context.Context, r ref) (*node, error) {
 	n, err := decodeNode(plain)
 	if err != nil {
 		return nil, fmt.Errorf("vfs: decode shard %x: %w", r[:6], err)
+	}
+	if dc != nil {
+		dc.Put(s.shardNS(), r[:], sealed)
 	}
 	s.cache.add(r, n, n.size+int64(48*len(n.keys)))
 	return n, nil

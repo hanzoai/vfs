@@ -76,8 +76,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		backendURL string
 		round      uint64
 		cache      int64
-		journal    string
-		capacity   int64
+		journal        string
+		capacity       int64
+		diskCacheDir   string
+		diskCacheBytes int64
 	)
 	root := &cobra.Command{
 		Use:           "vfs",
@@ -92,6 +94,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 	root.PersistentFlags().Int64Var(&cache, "cache-bytes", 256<<20, "memory for decoded shards and chunks")
 	root.PersistentFlags().StringVar(&journal, "journal", "", "a directory on this node's disk for the journal of a Volume that is written (default: the user cache directory); it must not be on memory")
 	root.PersistentFlags().Int64Var(&capacity, "journal-bytes", 4<<30, "the most disk the journal uses; a write is refused when the store has not taken that much")
+	root.PersistentFlags().StringVar(&diskCacheDir, "disk-cache-dir", "", "optional local NVMe directory for bounded clean chunk and shard caching")
+	root.PersistentFlags().Int64Var(&diskCacheBytes, "disk-cache-bytes", 1<<30, "maximum bytes for the local NVMe chunk cache")
 
 	config := func(rnd uint64) (vfs.Config, error) {
 		if backendURL == "" {
@@ -128,6 +132,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		if err != nil {
 			return nil, err
 		}
+		if diskCacheDir != "" {
+			if err := v.EnableDiskCache(vfs.DiskCacheConfig{Dir: diskCacheDir, MaxBytes: diskCacheBytes}); err != nil {
+				_ = v.Close()
+				return nil, err
+			}
+		}
 		if rec := v.Recovery(); rec.Lost || rec.Replayed > 0 {
 			fmt.Fprintf(os.Stderr, "vfs: recovered %d changes from this node's journal; changes of the previous owner may be missing: %t %s\n", rec.Replayed, rec.Lost, rec.Why)
 			for _, w := range rec.Report.Warnings {
@@ -141,7 +151,17 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		if err != nil {
 			return nil, err
 		}
-		return vfs.Open(ctx, cfg)
+		v, err := vfs.Open(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		if diskCacheDir != "" {
+			if err := v.EnableDiskCache(vfs.DiskCacheConfig{Dir: diskCacheDir, MaxBytes: diskCacheBytes}); err != nil {
+				_ = v.Close()
+				return nil, err
+			}
+		}
+		return v, nil
 	}
 
 	keygen := &cobra.Command{
