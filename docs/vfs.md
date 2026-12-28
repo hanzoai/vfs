@@ -241,3 +241,26 @@ jobs:
 - [`PRODUCTION-READINESS.md`](./PRODUCTION-READINESS.md) — Detailed measurements and test evidence
 - [`HIP-1342-hare-tenant-scheduling.md`](./HIP-1342-hare-tenant-scheduling.md) — Hare scheduling
 - [`docs.hanzo.ai/docs/vfs`](https://docs.hanzo.ai/docs/vfs) — Published docs (when available)
+
+## Content-Addressed Manifests
+
+Support for Zen weights, GGUF variants, adapters, tokenizer assets, and execution profiles has been added. These are managed using content-addressed manifests to ensure data integrity and efficient distribution.
+
+### Features
+- **Hash Verification**: Clients verify hashes to ensure data integrity.
+- **Signature Verification**: Clients verify signatures to ensure data authenticity.
+- **License Verification**: Clients verify licenses to ensure compliance.
+- **Version Verification**: Clients verify versions to ensure compatibility.
+
+### Usage
+To use content-addressed manifests, create a manifest for your data and distribute it through independent mirrors. Clients can then reconstruct the data by verifying hashes and signatures.
+
+```go
+manifest, err := NewContentAddressedManifest(data)
+if err != nil {
+	log.Fatalf("Failed to create manifest: %v", err)
+}
+
+// Distribute manifest and data chunks through independent mirrors
+// Clients verify hashes, signatures, licenses, and versions
+```
