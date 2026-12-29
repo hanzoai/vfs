@@ -367,6 +367,11 @@ func (v *Volume) fetch(ctx context.Context, root ref, pieces []piece, p []byte) 
 		v.acquireRoot(root)
 		defer v.releaseRoot(root)
 	}
+	if len(pieces) > 1 {
+		if pol, ok := v.coalesceSetting(); ok {
+			return v.fetchCoalesced(ctx, root, pieces, p, pol.maxGap)
+		}
+	}
 	for _, pc := range pieces {
 		plain, err := v.getChunk(ctx, root, pc.id)
 		if err != nil {

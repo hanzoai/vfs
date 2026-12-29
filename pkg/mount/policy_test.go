@@ -98,7 +98,7 @@ func TestLookupIsNotAnsweredEINTR(t *testing.T) {
 	h, v := coldWriter(t)
 	n := newSession(context.Background(), v).node(vfs.RootInode)
 	err := interruptedAt(t, h, func(ctx context.Context) error {
-		_, err := n.Lookup(ctx, "b")
+		_, err := n.Lookup(ctx, &fuse.LookupRequest{Name: "b"}, &fuse.LookupResponse{})
 		return err
 	})
 	if err == syscall.EINTR {
@@ -175,7 +175,7 @@ func TestCreateIsNotAnsweredEINTR(t *testing.T) {
 // by its own result (TestLookupIsNotAnsweredEINTR).
 func TestKilledColdLookupIsFreedAfterTheGrace(t *testing.T) {
 	for name, call := range map[string]func(context.Context, *node) error{
-		"Lookup":     func(ctx context.Context, n *node) error { _, err := n.Lookup(ctx, "b"); return err },
+		"Lookup":     func(ctx context.Context, n *node) error { _, err := n.Lookup(ctx, &fuse.LookupRequest{Name: "b"}, &fuse.LookupResponse{}); return err },
 		"Attr":       func(ctx context.Context, n *node) error { var a fuse.Attr; return n.Attr(ctx, &a) },
 		"ReadDirAll": func(ctx context.Context, n *node) error { _, err := n.ReadDirAll(ctx); return err },
 	} {
