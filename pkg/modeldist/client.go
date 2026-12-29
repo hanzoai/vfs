@@ -2,7 +2,7 @@ package modeldist
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,11 +34,11 @@ type PublishOptions struct {
 	ParentCID string
 	ChunkSize int
 	KeyID     string
-	Signer    ed25519.PrivateKey
+	Signer    *mldsa.PrivateKey
 }
 
 // Publish chunks every artifact into content-addressed BLAKE3 chunks, signs
-// the manifest with Ed25519, and distributes chunks+manifest to every target.
+// the manifest with FIPS 204 ML-DSA, and distributes chunks+manifest to every target.
 func Publish(ctx context.Context, targets []WritableProvider, sources []ArtifactSource, opts PublishOptions) (*SignedManifest, error) {
 	if len(targets) == 0 {
 		return nil, errors.New("modeldist: at least one target provider required")

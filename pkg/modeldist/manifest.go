@@ -4,7 +4,7 @@
 package modeldist
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,7 +21,31 @@ const (
 	DefaultChunkSize = 4 << 20 // 4 MiB chunks (512 chunks per 2 GiB model)
 	chunkDomain      = "hanzo-modeldist-chunk-v1:"
 	manifestDomain   = "hanzo-modeldist-manifest-v1:"
+	manifestContext  = "hanzo-modeldist-manifest-v1"
+	rotateContext    = "hanzo-modeldist-key-rotation-v1"
+	revokeContext    = "hanzo-modeldist-revocation-v1"
 )
+
+// DefaultMLDSAParams returns the default post-quantum FIPS 204 parameter set
+// (ML-DSA-65, NIST Security Level 3) used for manifest signing, key rotation,
+// and revocation.
+func DefaultMLDSAParams() mldsa.Parameters {
+	return mldsa.MLDSA65()
+}
+
+// ParseMLDSAParameters resolves a FIPS 204 parameter set name.
+func ParseMLDSAParameters(name string) (mldsa.Parameters, error) {
+	switch name {
+	case "ML-DSA-44":
+		return mldsa.MLDSA44(), nil
+	case "ML-DSA-65":
+		return mldsa.MLDSA65(), nil
+	case "ML-DSA-87":
+		return mldsa.MLDSA87(), nil
+	default:
+		return mldsa.Parameters{}, fmt.Errorf("%w: unsupported ML-DSA algorithm %q", ErrSignatureInvalid, name)
+	}
+}
 
 type AssetKind string
 
@@ -77,6 +101,7 @@ type Manifest struct {
 
 type Signature struct {
 	KeyID string `json:"key_id"`
+	Alg   string `json:"alg"`
 	Sig   string `json:"sig"`
 }
 
@@ -84,6 +109,39 @@ type SignedManifest struct {
 	CID        string      `json:"cid"`
 	Manifest   Manifest    `json:"manifest"`
 	Signatures []Signature `json:"signatures"`
+}
+
+// KeyRotation describes a post-quantum ML-DSA trust-root key rotation that
+// retires OldKeyID and installs NewKeyID with NewPublicKey.
+type KeyRotation struct {
+	Schema       string `json:"schema"`
+	OldKeyID     string `json:"old_key_id"`
+	NewKeyID     string `json:"new_key_id"`
+	NewKeyAlg    string `json:"new_key_alg"`
+	NewPublicKey string `json:"new_public_key"`
+	Epoch        uint64 `json:"epoch"`
+}
+
+// SignedKeyRotation carries an ML-DSA signature authenticating a KeyRotation.
+type SignedKeyRotation struct {
+	Rotation  KeyRotation `json:"rotation"`
+	Signature Signature   `json:"signature"`
+}
+
+// Revocation describes an ML-DSA authenticated revocation of a signing key
+// and/or a specific manifest CID.
+type Revocation struct {
+	Schema      string `json:"schema"`
+	TargetKeyID string `json:"target_key_id,omitempty"`
+	TargetCID   string `json:"target_cid,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Epoch       uint64 `json:"epoch"`
+}
+
+// SignedRevocation carries an ML-DSA signature authenticating a Revocation.
+type SignedRevocation struct {
+	Revocation Revocation `json:"revocation"`
+	Signature  Signature  `json:"signature"`
 }
 
 func ChunkCID(data []byte) string {
@@ -118,7 +176,23 @@ func validObjectKey(prefix, cid string, baseErr error) (string, error) {
 func ChunkKey(cid string) (string, error)    { return validObjectKey("model/chunk/", cid, ErrChunkCorrupt) }
 func ManifestKey(cid string) (string, error) { return validObjectKey("model/manifest/", cid, ErrManifestInvalid) }
 
-func Sign(m Manifest, keyID string, priv ed25519.PrivateKey) (*SignedManifest, error) {
+func signBytes(keyID string, priv *mldsa.PrivateKey, payload []byte, ctx string) (Signature, error) {
+	if priv == nil || keyID == "" {
+		return Signature{}, fmt.Errorf("%w: missing signing key", ErrSignatureInvalid)
+	}
+	sig, err := priv.Sign(nil, payload, &mldsa.Options{Context: ctx})
+	if err != nil {
+		return Signature{}, fmt.Errorf("%w: %v", ErrSignatureInvalid, err)
+	}
+	return Signature{
+		KeyID: keyID,
+		Alg:   priv.PublicKey().Parameters().String(),
+		Sig:   hex.EncodeToString(sig),
+	}, nil
+}
+
+// Sign signs m using FIPS 204 ML-DSA with domain-separated context binding.
+func Sign(m Manifest, keyID string, priv *mldsa.PrivateKey) (*SignedManifest, error) {
 	if err := ValidateManifest(m); err != nil {
 		return nil, err
 	}
@@ -126,12 +200,64 @@ func Sign(m Manifest, keyID string, priv ed25519.PrivateKey) (*SignedManifest, e
 	if err != nil {
 		return nil, err
 	}
-	sig := ed25519.Sign(priv, append([]byte(manifestDomain), raw...))
+	sig, err := signBytes(keyID, priv, raw, manifestContext)
+	if err != nil {
+		return nil, err
+	}
 	return &SignedManifest{
 		CID:        cid,
 		Manifest:   m,
-		Signatures: []Signature{{KeyID: keyID, Sig: hex.EncodeToString(sig)}},
+		Signatures: []Signature{sig},
 	}, nil
+}
+
+// SignKeyRotation creates an ML-DSA signed key-rotation record retiring oldID
+// and installing newID -> newPub.
+func SignKeyRotation(oldID, newID string, newPub *mldsa.PublicKey, epoch uint64, signerKeyID string, signerPriv *mldsa.PrivateKey) (*SignedKeyRotation, error) {
+	if oldID == "" || newID == "" || oldID == newID || newPub == nil {
+		return nil, fmt.Errorf("%w: invalid key rotation parameters", ErrManifestInvalid)
+	}
+	rot := KeyRotation{
+		Schema:       "hanzo.modeldist.rotate/v1",
+		OldKeyID:     oldID,
+		NewKeyID:     newID,
+		NewKeyAlg:    newPub.Parameters().String(),
+		NewPublicKey: hex.EncodeToString(newPub.Bytes()),
+		Epoch:        epoch,
+	}
+	raw, err := json.Marshal(rot)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := signBytes(signerKeyID, signerPriv, raw, rotateContext)
+	if err != nil {
+		return nil, err
+	}
+	return &SignedKeyRotation{Rotation: rot, Signature: sig}, nil
+}
+
+// SignRevocation creates an ML-DSA signed revocation record targeting a signing
+// key, a manifest CID, or both.
+func SignRevocation(targetKeyID, targetCID, reason string, epoch uint64, signerKeyID string, signerPriv *mldsa.PrivateKey) (*SignedRevocation, error) {
+	if targetKeyID == "" && targetCID == "" {
+		return nil, fmt.Errorf("%w: revocation requires target key or manifest CID", ErrManifestInvalid)
+	}
+	rev := Revocation{
+		Schema:      "hanzo.modeldist.revoke/v1",
+		TargetKeyID: targetKeyID,
+		TargetCID:   targetCID,
+		Reason:      reason,
+		Epoch:       epoch,
+	}
+	raw, err := json.Marshal(rev)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := signBytes(signerKeyID, signerPriv, raw, revokeContext)
+	if err != nil {
+		return nil, err
+	}
+	return &SignedRevocation{Revocation: rev, Signature: sig}, nil
 }
 
 func ValidateManifest(m Manifest) error {
@@ -197,7 +323,7 @@ func (p LicensePolicy) Check(spdx string) error {
 
 type TrustStore struct {
 	mu            sync.RWMutex
-	keys          map[string]ed25519.PublicKey
+	keys          map[string]*mldsa.PublicKey
 	revokedKeys   map[string]bool
 	revokedCIDs   map[string]bool
 	minVersion    map[string]string
@@ -208,24 +334,30 @@ type TrustStore struct {
 
 func NewTrustStore() *TrustStore {
 	return &TrustStore{
-		keys: make(map[string]ed25519.PublicKey), revokedKeys: make(map[string]bool),
+		keys: make(map[string]*mldsa.PublicKey), revokedKeys: make(map[string]bool),
 		revokedCIDs: make(map[string]bool), minVersion: make(map[string]string),
 		minEpoch: make(map[string]uint64), Policy: DefaultLicensePolicy(), MinSignatures: 1,
 	}
 }
 
-func (t *TrustStore) AddKey(id string, pub ed25519.PublicKey) {
+func (t *TrustStore) AddKey(id string, pub *mldsa.PublicKey) {
+	if id == "" || pub == nil {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.keys[id] = append(ed25519.PublicKey(nil), pub...)
+	t.keys[id] = pub
 }
 
-func (t *TrustStore) RotateKey(oldID, newID string, newPub ed25519.PublicKey) {
+func (t *TrustStore) RotateKey(oldID, newID string, newPub *mldsa.PublicKey) {
+	if newID == "" || newPub == nil {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.keys, oldID)
 	t.revokedKeys[oldID] = true
-	t.keys[newID] = append(ed25519.PublicKey(nil), newPub...)
+	t.keys[newID] = newPub
 }
 
 func (t *TrustStore) RevokeKey(id string) {
@@ -239,6 +371,92 @@ func (t *TrustStore) RevokeManifest(cid string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.revokedCIDs[cid] = true
+}
+
+func (t *TrustStore) verifySigLocked(s Signature, payload []byte, ctx string) error {
+	if t.revokedKeys[s.KeyID] {
+		return fmt.Errorf("%w: %s", ErrKeyRevoked, s.KeyID)
+	}
+	pub, ok := t.keys[s.KeyID]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrKeyUntrusted, s.KeyID)
+	}
+	params := pub.Parameters()
+	if s.Alg != params.String() {
+		return fmt.Errorf("%w: key %s alg %q != %q", ErrSignatureInvalid, s.KeyID, s.Alg, params.String())
+	}
+	sigBytes, err := hex.DecodeString(s.Sig)
+	if err != nil || len(sigBytes) != params.SignatureSize() {
+		return fmt.Errorf("%w: key %s malformed signature", ErrSignatureInvalid, s.KeyID)
+	}
+	if err := mldsa.Verify(pub, payload, sigBytes, &mldsa.Options{Context: ctx}); err != nil {
+		return fmt.Errorf("%w: key %s: %v", ErrSignatureInvalid, s.KeyID, err)
+	}
+	return nil
+}
+
+// ApplyKeyRotation verifies an ML-DSA signed key-rotation record against the
+// current trust store, retires OldKeyID, and installs NewKeyID.
+func (t *TrustStore) ApplyKeyRotation(sr *SignedKeyRotation) error {
+	if sr == nil || sr.Rotation.Schema != "hanzo.modeldist.rotate/v1" ||
+		sr.Rotation.OldKeyID == "" || sr.Rotation.NewKeyID == "" ||
+		sr.Rotation.OldKeyID == sr.Rotation.NewKeyID {
+		return fmt.Errorf("%w: invalid key rotation record", ErrManifestInvalid)
+	}
+	params, err := ParseMLDSAParameters(sr.Rotation.NewKeyAlg)
+	if err != nil {
+		return err
+	}
+	pubBytes, err := hex.DecodeString(sr.Rotation.NewPublicKey)
+	if err != nil {
+		return fmt.Errorf("%w: invalid new public key hex", ErrManifestInvalid)
+	}
+	newPub, err := mldsa.NewPublicKey(params, pubBytes)
+	if err != nil {
+		return fmt.Errorf("%w: invalid new ML-DSA public key: %v", ErrManifestInvalid, err)
+	}
+	raw, err := json.Marshal(sr.Rotation)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := t.verifySigLocked(sr.Signature, raw, rotateContext); err != nil {
+		return err
+	}
+	if t.revokedKeys[sr.Rotation.NewKeyID] {
+		return fmt.Errorf("%w: cannot rotate to previously revoked key %s", ErrKeyRevoked, sr.Rotation.NewKeyID)
+	}
+	delete(t.keys, sr.Rotation.OldKeyID)
+	t.revokedKeys[sr.Rotation.OldKeyID] = true
+	t.keys[sr.Rotation.NewKeyID] = newPub
+	return nil
+}
+
+// ApplyRevocation verifies an ML-DSA signed revocation record against the
+// current trust store and revokes the target key and/or manifest CID.
+func (t *TrustStore) ApplyRevocation(sr *SignedRevocation) error {
+	if sr == nil || sr.Revocation.Schema != "hanzo.modeldist.revoke/v1" ||
+		(sr.Revocation.TargetKeyID == "" && sr.Revocation.TargetCID == "") {
+		return fmt.Errorf("%w: invalid revocation record", ErrManifestInvalid)
+	}
+	raw, err := json.Marshal(sr.Revocation)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := t.verifySigLocked(sr.Signature, raw, revokeContext); err != nil {
+		return err
+	}
+	if sr.Revocation.TargetKeyID != "" {
+		delete(t.keys, sr.Revocation.TargetKeyID)
+		t.revokedKeys[sr.Revocation.TargetKeyID] = true
+	}
+	if sr.Revocation.TargetCID != "" {
+		t.revokedCIDs[sr.Revocation.TargetCID] = true
+	}
+	return nil
 }
 
 func (t *TrustStore) SetFloor(modelID, minVer string, minEpoch uint64) {
@@ -282,23 +500,14 @@ func (t *TrustStore) Verify(sm *SignedManifest, expectedCID string) error {
 	if floorEpoch, ok := t.minEpoch[sm.Manifest.ModelID]; ok && sm.Manifest.Epoch < floorEpoch {
 		return fmt.Errorf("%w: epoch %d < %d", ErrEpochRollback, sm.Manifest.Epoch, floorEpoch)
 	}
-	msg := append([]byte(manifestDomain), raw...)
 	validSigs := 0
 	seen := make(map[string]bool)
 	for _, s := range sm.Signatures {
-		if t.revokedKeys[s.KeyID] {
-			return fmt.Errorf("%w: %s", ErrKeyRevoked, s.KeyID)
-		}
-		pub, ok := t.keys[s.KeyID]
-		if !ok {
-			return fmt.Errorf("%w: %s", ErrKeyUntrusted, s.KeyID)
-		}
 		if seen[s.KeyID] {
 			continue
 		}
-		sigBytes, err := hex.DecodeString(s.Sig)
-		if err != nil || len(sigBytes) != ed25519.SignatureSize || !ed25519.Verify(pub, msg, sigBytes) {
-			return fmt.Errorf("%w: key %s", ErrSignatureInvalid, s.KeyID)
+		if err := t.verifySigLocked(s, raw, manifestContext); err != nil {
+			return err
 		}
 		seen[s.KeyID] = true
 		validSigs++

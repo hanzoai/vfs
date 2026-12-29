@@ -3,8 +3,7 @@ package modeldist_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -106,10 +105,11 @@ func (c *corruptProvider) GetChunk(ctx context.Context, cid string, maxBytes int
 
 func TestMultiProviderOriginRemovalAndReconstruction(t *testing.T) {
 	ctx := context.Background()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := mldsa.GenerateKey(modeldist.DefaultMLDSAParams())
 	if err != nil {
 		t.Fatal(err)
 	}
+	pub := priv.PublicKey()
 	originDir := t.TempDir()
 	originBE, err := backend.Open(ctx, "file://"+originDir)
 	if err != nil {
@@ -191,9 +191,11 @@ func TestMultiProviderOriginRemovalAndReconstruction(t *testing.T) {
 
 func TestAdversarialSecurityMatrix(t *testing.T) {
 	ctx := context.Background()
-	pub1, priv1, _ := ed25519.GenerateKey(rand.Reader)
-	pub2, priv2, _ := ed25519.GenerateKey(rand.Reader)
-	_, roguePriv, _ := ed25519.GenerateKey(rand.Reader)
+	priv1, _ := mldsa.GenerateKey(modeldist.DefaultMLDSAParams())
+	pub1 := priv1.PublicKey()
+	priv2, _ := mldsa.GenerateKey(modeldist.DefaultMLDSAParams())
+	pub2 := priv2.PublicKey()
+	roguePriv, _ := mldsa.GenerateKey(modeldist.DefaultMLDSAParams())
 
 	goodBE, _ := openFileProvider(t, "honest-mirror")
 	payload := makeDeterministicBytes(1<<20, 77)
@@ -244,21 +246,47 @@ func TestAdversarialSecurityMatrix(t *testing.T) {
 		}
 	}
 
-	// 6: Key revocation rejected.
+	// 6: ML-DSA signed key revocation rejected (and forged revocation rejected).
 	{
 		trust := modeldist.NewTrustStore()
 		trust.AddKey("k1", pub1)
-		trust.RevokeKey("k1")
+		forgedRev, err := modeldist.SignRevocation("k1", "", "forged", 1, "k1", roguePriv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := trust.ApplyRevocation(forgedRev); !errors.Is(err, modeldist.ErrSignatureInvalid) {
+			t.Fatalf("expected ErrSignatureInvalid on forged revocation, got %v", err)
+		}
+		signedRev, err := modeldist.SignRevocation("k1", "", "compromised", 1, "k1", priv1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := trust.ApplyRevocation(signedRev); err != nil {
+			t.Fatalf("apply signed key revocation: %v", err)
+		}
 		if err := trust.Verify(sm, sm.CID); !errors.Is(err, modeldist.ErrKeyRevoked) {
 			t.Fatalf("expected ErrKeyRevoked, got %v", err)
 		}
 	}
 
-	// 7: Trust-root key rotation retires k1 and accepts k2.
+	// 7: ML-DSA signed trust-root key rotation retires k1 and accepts k2 (and rejects forged rotation).
 	{
 		trust := modeldist.NewTrustStore()
 		trust.AddKey("k1", pub1)
-		trust.RotateKey("k1", "k2", pub2)
+		forgedRot, err := modeldist.SignKeyRotation("k1", "k2", pub2, 2, "k1", roguePriv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := trust.ApplyKeyRotation(forgedRot); !errors.Is(err, modeldist.ErrSignatureInvalid) {
+			t.Fatalf("expected ErrSignatureInvalid on forged rotation, got %v", err)
+		}
+		signedRot, err := modeldist.SignKeyRotation("k1", "k2", pub2, 2, "k1", priv1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := trust.ApplyKeyRotation(signedRot); err != nil {
+			t.Fatalf("apply signed key rotation: %v", err)
+		}
 		if err := trust.Verify(sm, sm.CID); !errors.Is(err, modeldist.ErrKeyRevoked) {
 			t.Fatalf("expected old key k1 revoked after rotation, got %v", err)
 		}
@@ -266,13 +294,25 @@ func TestAdversarialSecurityMatrix(t *testing.T) {
 		if err := trust.Verify(sm2, sm2.CID); err != nil {
 			t.Fatalf("expected rotated key k2 accepted, got %v", err)
 		}
+		// Algorithm mismatch (e.g., ML-DSA-44 key pretending to be ML-DSA-65) rejected.
+		priv44, _ := mldsa.GenerateKey(mldsa.MLDSA44())
+		badAlgSM, _ := modeldist.Sign(sm.Manifest, "k2", priv44)
+		if err := trust.Verify(badAlgSM, badAlgSM.CID); !errors.Is(err, modeldist.ErrSignatureInvalid) {
+			t.Fatalf("expected ErrSignatureInvalid on ML-DSA parameter mismatch, got %v", err)
+		}
 	}
 
-	// 8: Manifest CID revocation rejected.
+	// 8: ML-DSA signed manifest CID revocation rejected.
 	{
 		trust := modeldist.NewTrustStore()
 		trust.AddKey("k1", pub1)
-		trust.RevokeManifest(sm.CID)
+		revCID, err := modeldist.SignRevocation("", sm.CID, "yanked weights", 3, "k1", priv1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := trust.ApplyRevocation(revCID); err != nil {
+			t.Fatalf("apply signed manifest revocation: %v", err)
+		}
 		if err := trust.Verify(sm, sm.CID); !errors.Is(err, modeldist.ErrManifestRevoked) {
 			t.Fatalf("expected ErrManifestRevoked, got %v", err)
 		}
@@ -347,7 +387,8 @@ func TestAdversarialSecurityMatrix(t *testing.T) {
 
 func TestInterruptedTransferResumeAndSovereignExport(t *testing.T) {
 	ctx := context.Background()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	priv, _ := mldsa.GenerateKey(modeldist.DefaultMLDSAParams())
+	pub := priv.PublicKey()
 	m1BE, _ := openFileProvider(t, "m1")
 	payload := makeDeterministicBytes(10*(256<<10), 99) // 10 chunks of 256 KiB
 
@@ -414,7 +455,8 @@ func TestInterruptedTransferResumeAndSovereignExport(t *testing.T) {
 
 func TestConcurrentFetchRace(t *testing.T) {
 	ctx := context.Background()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	priv, _ := mldsa.GenerateKey(modeldist.DefaultMLDSAParams())
+	pub := priv.PublicKey()
 	m1, _ := openFileProvider(t, "m1")
 	m2, _ := openFileProvider(t, "m2")
 	sm, err := modeldist.Publish(ctx,
@@ -462,7 +504,8 @@ func TestMultiGiBDistributionAndOriginRemoval(t *testing.T) {
 	if os.Getenv("MODELDIST_MULTIGIB") == "1" {
 		totalSize = int64(2) << 30 // 2.0 GiB = 2,147,483,648 bytes
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	priv, _ := mldsa.GenerateKey(modeldist.DefaultMLDSAParams())
+	pub := priv.PublicKey()
 	originDir := t.TempDir()
 	originBE, _ := backend.Open(ctx, "file://"+originDir)
 	origin := modeldist.NewBackendProvider("origin", originBE)
@@ -537,7 +580,10 @@ func TestMultiGiBDistributionAndOriginRemoval(t *testing.T) {
 		t.Fatalf("expected %d resumed chunks, got %d", halfChunks, resRep.ChunksResumed)
 	}
 
+	smRaw, _ := json.Marshal(sm)
 	summary := map[string]any{
+		"signature_scheme":        modeldist.DefaultMLDSAParams().String() + " (FIPS 204)",
+		"signed_manifest_bytes":   len(smRaw),
 		"model_bytes":             totalSize,
 		"chunk_size_bytes":        modeldist.DefaultChunkSize,
 		"chunk_count":             len(sm.Manifest.Artifacts[0].Chunks),
