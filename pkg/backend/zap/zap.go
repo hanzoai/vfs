@@ -1,27 +1,36 @@
 // Package zap implements backend.Backend over the native HanzoS3Object ZAP
-// RPC service (zero HTTP, zero AWS SDK). Connections default to post-quantum
-// TLS 1.3 via zap-proto.io/go/transport.PQTLSConfig; pass insecure=1 (or
-// Config.Insecure) for loopback/tests only.
+// RPC service (zero HTTP, zero XML, zero AWS SDK).
 //
-// URL syntax:
+// URL schemes:
 //
-//	zap://bucket/prefix?endpoint=host:18901[&insecure=1][&server_name=sni]
+//	zap+pq://host:18901/bucket/prefix?ca=/etc/hanzo/pki/ca.crt&cert=...&key=...
+//	s3+zap://host:18901/bucket/prefix?ca=/etc/hanzo/pki/ca.crt&cert=...&key=...
+//	zap://bucket/prefix?endpoint=host:18901[&ca=...][&cert=...][&key=...][&insecure=1]
 //
-// Credentials are never accepted in the URL userinfo. openZAP reads optional
-// S3 credentials from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
-// AWS_SESSION_TOKEN (falling back to S3_ACCESS_KEY / S3_SECRET_KEY) and sends
-// them in rpc.Call.Cap; callers calling New pass them explicitly in Config.
+// zap+pq:// and s3+zap:// unconditionally enforce strict Pure-PQ TLS 1.3
+// (MLKEM1024 + FIPS 204 ML-DSA certificates, verified against explicit ca=
+// RootCAs; insecure=1 and InsecureSkipVerify are forbidden). Both authority-
+// addressed (scheme://host:port/bucket/prefix) and query-addressed
+// (scheme://bucket/prefix?endpoint=host:port) forms are accepted on zap+pq://
+// and s3+zap://.
+//
+// Credentials are never accepted in the URL userinfo. Optional S3 credentials
+// are read from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN
+// (falling back to S3_ACCESS_KEY / S3_SECRET_KEY) and carried in rpc.Call.Cap;
+// callers calling New/NewContext pass them explicitly in Config.
 package zap
 
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"math"
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +44,8 @@ import (
 
 func init() {
 	backend.Register("zap", openZAP)
+	backend.Register("zap+pq", openZAPPurePQ)
+	backend.Register("s3+zap", openS3ZAP)
 }
 
 const (
@@ -42,42 +53,83 @@ const (
 	// into parts that each fit comfortably inside transport's 64 MiB frame cap.
 	multipartPartSize = 16 << 20
 	listPageSize      = 1000
+	defaultZAPPort    = "18901"
+	defaultDialTimout = 15 * time.Second
+	maxLanes          = 64
 )
 
 // Config names a bucket and prefix on a HanzoS3Object ZAP endpoint.
 type Config struct {
-	Endpoint     string      // host:port of the HanzoS3Object ZAP service (e.g. host:18901)
-	Bucket       string
-	Prefix       string      // key prefix inside the bucket (validated with backend.ValidPrefix)
-	Insecure     bool        // plaintext TCP for loopback/tests; false enforces PQ TLS 1.3
-	TLSConfig    *tls.Config // optional base TLS config hardened with transport.PQTLSConfig
-	ServerName   string      // optional TLS SNI override (defaults to host from Endpoint)
-	AccessKey    string      // optional S3 access key carried in rpc.Call.Cap
-	SecretKey    string      // optional S3 secret key carried in rpc.Call.Cap
-	SessionToken string      // optional S3 session token carried in rpc.Call.Cap
-	Lanes        int         // optional striped connection count (<=1 uses a single conn)
+	Endpoint       string // host:port of the HanzoS3Object ZAP service (e.g. s3-ha.zt:18901)
+	Bucket         string
+	Prefix         string               // key prefix inside the bucket (validated with backend.ValidPrefix)
+	Insecure       bool                 // plaintext TCP for loopback/tests only (refused when PurePQ is true)
+	PurePQ         bool                 // enforce strict Pure-PQ TLS 1.3 (MLKEM1024 + ML-DSA + explicit RootCAs)
+	TLSConfig      *tls.Config          // optional base TLS config; InsecureSkipVerify is always refused
+	CAFile         string               // PEM path for trusted root CA(s)
+	CertFile       string               // PEM path for mTLS client certificate
+	KeyFile        string               // PEM path for mTLS client private key
+	ServerName     string               // optional TLS SNI override (defaults to host from Endpoint)
+	AccessKey      string               // optional S3 access key carried in rpc.Call.Cap
+	SecretKey      string               // optional S3 secret key carried in rpc.Call.Cap
+	SessionToken   string               // optional S3 session token carried in rpc.Call.Cap
+	Lanes          int                  // striped persistent connections (<=1 uses one multiplexed conn)
+	DialTimeout    time.Duration        // dial timeout when ctx has no deadline (default 15s)
+	RequestTimeout time.Duration        // optional per-RPC timeout when ctx has no deadline
+	Retry          *backend.RetryConfig // optional retry wrapper for transient network/S3 errors
 }
 
 type zapBackend struct {
-	conn   transport.Conn
+	cfg    Config
+	tlsCfg *tls.Config
 	cap    []byte
 	bucket string
 	prefix string
 	desc   string
 
+	mu     sync.RWMutex
+	conn   transport.Conn
+	closed bool
+
 	closeOnce sync.Once
 	closeErr  error
 }
 
-// New dials endpoint and returns a backend.Backend speaking HanzoS3Object over ZAP.
+// New dials endpoint with context.Background and returns a backend.Backend
+// speaking HanzoS3Object over ZAP.
 func New(c Config) (backend.Backend, error) {
+	return NewContext(context.Background(), c)
+}
+
+// NewContext dials endpoint bound to ctx and returns a backend.Backend speaking
+// HanzoS3Object over ZAP.
+func NewContext(ctx context.Context, c Config) (backend.Backend, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if c.Endpoint == "" || c.Bucket == "" {
 		return nil, fmt.Errorf("zap backend: endpoint and bucket are required")
 	}
 	if err := backend.ValidPrefix(c.Prefix); err != nil {
 		return nil, fmt.Errorf("zap backend: %w", err)
 	}
-	conn, err := dial(c)
+	if c.PurePQ && c.Insecure {
+		return nil, fmt.Errorf("zap backend: insecure plaintext is forbidden in Pure-PQ mode")
+	}
+	if c.Lanes > maxLanes {
+		return nil, fmt.Errorf("zap backend: lanes %d exceeds maximum %d", c.Lanes, maxLanes)
+	}
+	var (
+		tlsCfg *tls.Config
+		err    error
+	)
+	if !c.Insecure {
+		tlsCfg, err = buildTLSConfig(c)
+		if err != nil {
+			return nil, err
+		}
+	}
+	conn, err := dialConn(ctx, c, tlsCfg)
 	if err != nil {
 		return nil, fmt.Errorf("zap backend: dial %s: %w", c.Endpoint, err)
 	}
@@ -89,27 +141,60 @@ func New(c Config) (backend.Backend, error) {
 			SessionToken: c.SessionToken,
 		})
 	}
-	return &zapBackend{
-		conn:   conn,
+	var be backend.Backend = &zapBackend{
+		cfg:    c,
+		tlsCfg: tlsCfg,
 		cap:    capBytes,
 		bucket: c.Bucket,
 		prefix: c.Prefix,
 		desc:   "zap://" + c.Bucket + "/" + c.Prefix,
-	}, nil
+		conn:   conn,
+	}
+	if c.Retry != nil {
+		be = backend.WithRetry(be, *c.Retry)
+	}
+	return be, nil
 }
 
-func dial(c Config) (transport.Conn, error) {
-	if c.Insecure {
-		if c.Lanes > 1 {
-			return transport.DialStriped("tcp", c.Endpoint, c.Lanes)
-		}
-		return transport.Dial("tcp", c.Endpoint)
+func buildTLSConfig(c Config) (*tls.Config, error) {
+	if c.TLSConfig != nil && c.TLSConfig.InsecureSkipVerify {
+		return nil, fmt.Errorf("zap backend: InsecureSkipVerify is forbidden; configure ca/RootCAs")
 	}
 	var base *tls.Config
 	if c.TLSConfig != nil {
 		base = c.TLSConfig.Clone()
 	} else {
 		base = &tls.Config{}
+	}
+	base.InsecureSkipVerify = false
+	base.MinVersion = tls.VersionTLS13
+	base.MaxVersion = tls.VersionTLS13
+
+	if c.CAFile != "" {
+		pemBytes, err := os.ReadFile(c.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("zap backend: read ca %q: %w", c.CAFile, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			return nil, fmt.Errorf("zap backend: ca %q contains no valid PEM certificates", c.CAFile)
+		}
+		base.RootCAs = pool
+	}
+	if (c.CertFile != "") != (c.KeyFile != "") {
+		return nil, fmt.Errorf("zap backend: cert and key must both be provided")
+	}
+	if c.CertFile != "" {
+		cert, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("zap backend: load client keypair: %w", err)
+		}
+		if cert.Leaf == nil && len(cert.Certificate) > 0 {
+			if leaf, perr := x509.ParseCertificate(cert.Certificate[0]); perr == nil {
+				cert.Leaf = leaf
+			}
+		}
+		base.Certificates = append(base.Certificates, cert)
 	}
 	if base.ServerName == "" {
 		if c.ServerName != "" {
@@ -118,15 +203,62 @@ func dial(c Config) (transport.Conn, error) {
 			base.ServerName = host
 		}
 	}
-	pqCfg := transport.PQTLSConfig(base)
+	if c.PurePQ {
+		if base.RootCAs == nil {
+			return nil, fmt.Errorf("zap backend: ca/RootCAs is required for Pure-PQ TLS (fail-closed)")
+		}
+		base.SessionTicketsDisabled = true
+		return transport.PurePQTLSConfig(base), nil
+	}
+	return transport.PQTLSConfig(base), nil
+}
+
+func dialConn(ctx context.Context, c Config, tlsCfg *tls.Config) (transport.Conn, error) {
+	dialCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		timeout := c.DialTimeout
+		if timeout <= 0 {
+			timeout = defaultDialTimout
+		}
+		dialCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	if c.Insecure {
+		if c.PurePQ {
+			return nil, fmt.Errorf("zap backend: insecure plaintext is forbidden in Pure-PQ mode")
+		}
+		if c.Lanes > 1 {
+			return transport.DialStriped("tcp", c.Endpoint, c.Lanes)
+		}
+		return transport.Dial("tcp", c.Endpoint)
+	}
+
 	var (
 		conn transport.Conn
 		err  error
 	)
+	if c.PurePQ {
+		if c.Lanes > 1 {
+			conn, err = transport.DialContextStripedPurePQ(dialCtx, "tcp", c.Endpoint, tlsCfg, c.Lanes)
+		} else {
+			conn, err = transport.DialContextPurePQ(dialCtx, "tcp", c.Endpoint, tlsCfg)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := transport.VerifyPurePQTLSState(conn.TLS()); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
+
 	if c.Lanes > 1 {
-		conn, err = transport.DialStripedTLS("tcp", c.Endpoint, pqCfg, c.Lanes)
+		conn, err = dialContextStripedTLS(dialCtx, c.Endpoint, tlsCfg, c.Lanes)
 	} else {
-		conn, err = transport.DialTLS("tcp", c.Endpoint, pqCfg)
+		conn, err = transport.DialContextTLS(dialCtx, "tcp", c.Endpoint, tlsCfg)
 	}
 	if err != nil {
 		return nil, err
@@ -138,24 +270,121 @@ func dial(c Config) (transport.Conn, error) {
 	return conn, nil
 }
 
-// openZAP serves zap://bucket/prefix?endpoint=host:18901[&insecure=1][&server_name=sni].
-func openZAP(_ context.Context, u *url.URL) (backend.Backend, error) {
+func dialContextStripedTLS(ctx context.Context, addr string, cfg *tls.Config, lanes int) (transport.Conn, error) {
+	conns := make([]transport.Conn, lanes)
+	errs := make([]error, lanes)
+	var wg sync.WaitGroup
+	wg.Add(lanes)
+	for i := range lanes {
+		go func(i int) {
+			defer wg.Done()
+			conns[i], errs[i] = transport.DialContextTLS(ctx, "tcp", addr, cfg)
+		}(i)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			for _, c := range conns {
+				if c != nil {
+					_ = c.Close()
+				}
+			}
+			return nil, err
+		}
+	}
+	return transport.NewStripedConn(conns...), nil
+}
+
+func openZAP(ctx context.Context, u *url.URL) (backend.Backend, error) {
+	cfg, err := parseURL(u, false)
+	if err != nil {
+		return nil, err
+	}
+	return NewContext(ctx, cfg)
+}
+
+func openZAPPurePQ(ctx context.Context, u *url.URL) (backend.Backend, error) {
+	cfg, err := parseURL(u, true)
+	if err != nil {
+		return nil, err
+	}
+	return NewContext(ctx, cfg)
+}
+
+func openS3ZAP(ctx context.Context, u *url.URL) (backend.Backend, error) {
+	cfg, err := parseURL(u, true)
+	if err != nil {
+		return nil, err
+	}
+	return NewContext(ctx, cfg)
+}
+
+func parseURL(u *url.URL, forcePurePQ bool) (Config, error) {
 	if u.User != nil {
-		return nil, fmt.Errorf("zap backend: a credential in the URL is refused; use the environment or zap.New")
-	}
-	if u.Host == "" {
-		return nil, fmt.Errorf("zap backend: missing bucket")
-	}
-	prefix := strings.TrimPrefix(u.Path, "/")
-	if err := backend.ValidPrefix(prefix); err != nil {
-		return nil, fmt.Errorf("zap backend: %w", err)
+		return Config{}, fmt.Errorf("zap backend: a credential in the URL is refused; use the environment or zap.New")
 	}
 	q := u.Query()
 	endpoint := q.Get("endpoint")
-	if endpoint == "" {
-		return nil, fmt.Errorf("zap backend: missing endpoint query parameter")
+	var bucket, prefix string
+
+	switch {
+	case endpoint != "":
+		if u.Host == "" {
+			return Config{}, fmt.Errorf("zap backend: missing bucket")
+		}
+		bucket = u.Host
+		prefix = strings.TrimPrefix(u.Path, "/")
+	case forcePurePQ:
+		if u.Host == "" {
+			return Config{}, fmt.Errorf("zap backend: missing endpoint host")
+		}
+		endpoint = u.Host
+		if u.Port() == "" {
+			endpoint = net.JoinHostPort(u.Hostname(), defaultZAPPort)
+		}
+		trimmed := strings.TrimPrefix(u.Path, "/")
+		var ok bool
+		bucket, prefix, ok = strings.Cut(trimmed, "/")
+		if !ok {
+			bucket = trimmed
+			prefix = ""
+		}
+		if bucket == "" {
+			return Config{}, fmt.Errorf("zap backend: missing bucket")
+		}
+	default:
+		if u.Host == "" {
+			return Config{}, fmt.Errorf("zap backend: missing bucket")
+		}
+		return Config{}, fmt.Errorf("zap backend: missing endpoint query parameter")
+	}
+
+	if err := backend.ValidPrefix(prefix); err != nil {
+		return Config{}, fmt.Errorf("zap backend: %w", err)
 	}
 	insecure := q.Get("insecure") == "1" || strings.EqualFold(q.Get("insecure"), "true")
+	purePQ := forcePurePQ || q.Get("pure_pq") == "1" || strings.EqualFold(q.Get("pure_pq"), "true")
+	if purePQ && insecure {
+		return Config{}, fmt.Errorf("zap backend: insecure=1 is forbidden for %s://", u.Scheme)
+	}
+
+	var lanes int
+	if rawLanes := q.Get("lanes"); rawLanes != "" {
+		n, err := strconv.Atoi(rawLanes)
+		if err != nil || n < 1 || n > maxLanes {
+			return Config{}, fmt.Errorf("zap backend: invalid lanes %q (want 1..%d)", rawLanes, maxLanes)
+		}
+		lanes = n
+	}
+	var reqTimeout time.Duration
+	if rawTimeout := q.Get("timeout"); rawTimeout != "" {
+		d, err := time.ParseDuration(rawTimeout)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("zap backend: invalid timeout %q", rawTimeout)
+		}
+		reqTimeout = d
+	}
+
 	accessKey := os.Getenv("AWS_ACCESS_KEY_ID")
 	secretKey := os.Getenv("AWS_SECRET_ACCESS_KEY")
 	sessionToken := os.Getenv("AWS_SESSION_TOKEN")
@@ -163,16 +392,23 @@ func openZAP(_ context.Context, u *url.URL) (backend.Backend, error) {
 		accessKey = os.Getenv("S3_ACCESS_KEY")
 		secretKey = os.Getenv("S3_SECRET_KEY")
 	}
-	return New(Config{
-		Endpoint:     endpoint,
-		Bucket:       u.Host,
-		Prefix:       prefix,
-		Insecure:     insecure,
-		ServerName:   q.Get("server_name"),
-		AccessKey:    accessKey,
-		SecretKey:    secretKey,
-		SessionToken: sessionToken,
-	})
+
+	return Config{
+		Endpoint:       endpoint,
+		Bucket:         bucket,
+		Prefix:         prefix,
+		Insecure:       insecure,
+		PurePQ:         purePQ,
+		CAFile:         q.Get("ca"),
+		CertFile:       q.Get("cert"),
+		KeyFile:        q.Get("key"),
+		ServerName:     q.Get("server_name"),
+		AccessKey:      accessKey,
+		SecretKey:      secretKey,
+		SessionToken:   sessionToken,
+		Lanes:          lanes,
+		RequestTimeout: reqTimeout,
+	}, nil
 }
 
 func (z *zapBackend) k(key string) string {
@@ -182,6 +418,58 @@ func (z *zapBackend) k(key string) string {
 	return z.prefix + "/" + key
 }
 
+func (z *zapBackend) activeConn(ctx context.Context) (transport.Conn, error) {
+	z.mu.RLock()
+	if z.closed {
+		z.mu.RUnlock()
+		return nil, transport.ErrClosed
+	}
+	if z.conn != nil && !z.conn.IsClosed() {
+		c := z.conn
+		z.mu.RUnlock()
+		return c, nil
+	}
+	z.mu.RUnlock()
+
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if z.closed {
+		return nil, transport.ErrClosed
+	}
+	if z.conn != nil && !z.conn.IsClosed() {
+		return z.conn, nil
+	}
+	nc, err := dialConn(ctx, z.cfg, z.tlsCfg)
+	if err != nil {
+		return nil, err
+	}
+	z.conn = nc
+	return nc, nil
+}
+
+type transientZAPError struct{ err error }
+
+func (e transientZAPError) Error() string   { return e.err.Error() }
+func (e transientZAPError) Unwrap() error   { return e.err }
+func (e transientZAPError) Temporary() bool { return true }
+
+func classifyTransient(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, transport.ErrClosed) {
+		return transientZAPError{err: err}
+	}
+	if code, status, ok := s3ErrorCode(err); ok {
+		if status == 429 || (status >= 500 && status <= 599) ||
+			code == "SlowDown" || code == "ServiceUnavailable" ||
+			code == "InternalError" || code == "RequestTimeout" {
+			return transientZAPError{err: err}
+		}
+	}
+	return err
+}
+
 func (z *zapBackend) call(ctx context.Context, method uint32, name string, payload []byte) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -189,19 +477,31 @@ func (z *zapBackend) call(ctx context.Context, method uint32, name string, paylo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	callCtx := ctx
+	var cancel context.CancelFunc
+	if z.cfg.RequestTimeout > 0 {
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			callCtx, cancel = context.WithTimeout(ctx, z.cfg.RequestTimeout)
+			defer cancel()
+		}
+	}
+	conn, err := z.activeConn(callCtx)
+	if err != nil {
+		return nil, err
+	}
 	req := rpc.Call{
 		Method:    method,
-		PromiseID: z.conn.NextPromiseID(),
+		PromiseID: conn.NextPromiseID(),
 		Target:    rpc.NoTarget,
 		Cap:       z.cap,
 		Payload:   payload,
 	}
-	resp, err := transport.CallDirect(ctx, z.conn, req)
+	resp, err := transport.CallDirect(callCtx, conn, req)
 	if err != nil {
-		return nil, err
+		return nil, classifyTransient(err)
 	}
 	if resp.Status != rpc.StatusOK {
-		return nil, &objectwire.RPCError{Method: name, Status: resp.Status, Body: string(resp.Body)}
+		return nil, classifyTransient(&objectwire.RPCError{Method: name, Status: resp.Status, Body: string(resp.Body)})
 	}
 	return resp.Body, nil
 }
@@ -565,8 +865,13 @@ func (z *zapBackend) Stat(ctx context.Context, key string) (int64, error) {
 
 func (z *zapBackend) Close() error {
 	z.closeOnce.Do(func() {
-		if z.conn != nil {
-			z.closeErr = z.conn.Close()
+		z.mu.Lock()
+		z.closed = true
+		c := z.conn
+		z.conn = nil
+		z.mu.Unlock()
+		if c != nil {
+			z.closeErr = c.Close()
 		}
 	})
 	return z.closeErr
@@ -576,10 +881,19 @@ func (z *zapBackend) String() string { return z.desc }
 
 // TLSState returns the underlying TLS connection state, or nil on plaintext.
 func (z *zapBackend) TLSState() *tls.ConnectionState {
-	if z.conn == nil {
+	z.mu.RLock()
+	c := z.conn
+	z.mu.RUnlock()
+	if c == nil {
 		return nil
 	}
-	return z.conn.TLS()
+	return c.TLS()
+}
+
+// VerifyPurePQ verifies that the underlying connection negotiated 100% Pure-PQ
+// TLS 1.3 (MLKEM1024 + FIPS 204 ML-DSA certificates).
+func (z *zapBackend) VerifyPurePQ() error {
+	return transport.VerifyPurePQTLSState(z.TLSState())
 }
 
 var _ backend.Backend = (*zapBackend)(nil)

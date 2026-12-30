@@ -90,12 +90,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 	}
 	root.SetArgs(args)
 	root.SetOut(stdout)
-	root.PersistentFlags().StringVar(&backendURL, "backend", "", "where the Volume lives: file:///dir or s3://bucket/prefix?endpoint=host:port")
+	root.PersistentFlags().StringVar(&backendURL, "backend", "", "where the Volume lives: file:///dir, s3://bucket/prefix?endpoint=host:port, or zap+pq://host:18901/bucket/prefix?ca=...")
 	root.PersistentFlags().Int64Var(&cache, "cache-bytes", 256<<20, "memory for decoded shards and chunks")
 	root.PersistentFlags().StringVar(&journal, "journal", "", "a directory on this node's disk for the journal of a Volume that is written (default: the user cache directory); it must not be on memory")
 	root.PersistentFlags().Int64Var(&capacity, "journal-bytes", 4<<30, "the most disk the journal uses; a write is refused when the store has not taken that much")
 
-	config := func(rnd uint64) (vfs.Config, error) {
+	configWithProfile := func(rnd uint64, prof mount.Profile, cacheChanged bool) (vfs.Config, error) {
 		if backendURL == "" {
 			return vfs.Config{}, errors.New("--backend is required")
 		}
@@ -107,15 +107,32 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		if err != nil {
 			return vfs.Config{}, err
 		}
-		cfg := vfs.Config{Backend: be, Cipher: c, Round: rnd, Cache: cache, Journal: journal, JournalCapacity: capacity}
+		ps := prof.Settings()
+		effCache := cache
+		if !cacheChanged {
+			effCache = ps.CacheBytes
+		}
+		cfg := vfs.Config{
+			Backend:         be,
+			Cipher:          c,
+			Round:           rnd,
+			Cache:           effCache,
+			Dirty:           ps.DirtyBytes,
+			Journal:         journal,
+			JournalCapacity: capacity,
+		}
 		if rnd != 0 && cfg.Journal == "" {
 			dir, err := os.UserCacheDir()
 			if err != nil {
+				_ = be.Close()
 				return vfs.Config{}, fmt.Errorf("--journal is required: %w", err)
 			}
 			cfg.Journal = filepath.Join(dir, "vfs", "journal")
 		}
 		return cfg, nil
+	}
+	config := func(rnd uint64) (vfs.Config, error) {
+		return configWithProfile(rnd, mount.ProfileDefault, true)
 	}
 	// Writing commands attach at --round; reading commands only open.
 	attach := func() (*vfs.Volume, error) {
@@ -427,43 +444,38 @@ A backup is a copy to another place; a restore is a copy of the backup to a new 
 	gcCmd.Flags().DurationVar(&gcGrace, "grace", time.Hour, "minimum age (by the store's clock) before an unreferenced object may be deleted")
 	gcCmd.Flags().BoolVar(&gcDryRun, "dry-run", false, "report reclaimable shards and packs without deleting them")
 
+	var mountProfile string
 	mountCmd := &cobra.Command{
 		Use:   "mount <mountpoint>",
 		Short: "Mount the Volume as a FUSE filesystem (needs a build with -tags fuse)",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			v, err := attach()
+		RunE: func(_ *cobra.Command, cmdArgs []string) error {
+			prof, err := mount.ParseProfile(mountProfile)
 			if err != nil {
 				return err
 			}
+			if round == 0 {
+				return errors.New("--round is required: the Round to claim the Volume at, above the last one used")
+			}
+			cfg, err := configWithProfile(round, prof, root.PersistentFlags().Changed("cache-bytes"))
+			if err != nil {
+				return err
+			}
+			v, err := vfs.Attach(ctx, cfg)
+			if err != nil {
+				_ = cfg.Backend.Close()
+				return err
+			}
 			defer v.Close()
-			return mount.Mount(ctx, v, args[0])
+			if rec := v.Recovery(); rec.Lost || rec.Replayed > 0 {
+				fmt.Fprintf(os.Stderr, "vfs: recovered %d changes from this node's journal; changes of the previous owner may be missing: %t %s\n", rec.Replayed, rec.Lost, rec.Why)
+			}
+			return mount.MountWithOptions(ctx, v, cmdArgs[0], mount.Options{Profile: prof})
 		},
 	}
+	mountCmd.Flags().StringVar(&mountProfile, "profile", string(mount.ProfileDefault), "workload cache profile: default, direct (DBs), or writeback (git/builds)")
 
-	serveCmd := &cobra.Command{
-		Use:   "serve <socket>",
-		Short: "Serve the Volume over FUSE on a Unix socket, to a VM's virtio-fs device",
-		Long: `Serve listens on a Unix socket, readable and writable by this user only, and answers
-the FUSE requests a client hands it: a VM whose mount is vfs+unix:<socket> (hanzoai/vm). No
-kernel FUSE is needed. With --round the Volume is claimed at that Round and written; without
-it, it is opened read-only. The Volume is published when the guest syncs (sync, syncfs) and
-within its bound; on SIGTERM or SIGINT the server closes its clients and publishes before it
-exits.`,
-		Args: cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			load := open
-			if round != 0 {
-				load = attach
-			}
-			v, err := load()
-			if err != nil {
-				return err
-			}
-			defer v.Close()
-			return mount.Serve(ctx, v, args[0])
-		},
-	}
+	serveCmd := registerServeCommand(root, ctx, stdin, stdout, &backendURL, &round, &cache, &journal, &capacity, configWithProfile)
 
 	for _, c := range []*cobra.Command{put, mountCmd, reseal, serveCmd} {
 		c.Flags().Uint64Var(&round, "round", 0, "the Round to claim the Volume at; must exceed the last one used")

@@ -44,25 +44,50 @@ import (
 	"hanzo.ai/vfs"
 )
 
+// FUSESupported reports whether this binary was built with kernel FUSE mount support.
+func FUSESupported() bool { return true }
+
 // Mount mounts vol at mountpoint and serves until ctx is cancelled or the kernel
 // unmounts it, then flushes the Volume. The caller owns vol and closes it. When ctx is
 // cancelled the mount commits, is unmounted, and if something holds it open is detached
 // after a few seconds, so that Mount returns within a bounded time (stop.go).
 func Mount(ctx context.Context, vol *vfs.Volume, mountpoint string) error {
+	return MountWithOptions(ctx, vol, mountpoint, Options{})
+}
+
+// MountWithOptions mounts vol at mountpoint applying the workload cache profile
+// and optional readiness callback in opts.
+func MountWithOptions(ctx context.Context, vol *vfs.Volume, mountpoint string, opts Options) error {
 	if vol == nil {
 		return errors.New("mount: Volume required")
 	}
 	if mountpoint == "" {
 		return errors.New("mount: mountpoint required")
 	}
-	conn, err := fuse.Mount(mountpoint,
+	settings, err := opts.resolve()
+	if err != nil {
+		return err
+	}
+	mountOpts := []fuse.MountOption{
 		fuse.FSName("vfs"),
 		fuse.Subtype("hanzovfs"),
 		fuse.AllowNonEmptyMount(),
 		fuse.DefaultPermissions(),
-	)
+		fuse.MaxBackground(settings.MaxBackground),
+		fuse.CongestionThreshold(settings.CongestionThreshold),
+	}
+	if settings.AsyncRead {
+		mountOpts = append(mountOpts, fuse.AsyncRead())
+	}
+	if settings.WritebackCache {
+		mountOpts = append(mountOpts, fuse.WritebackCache(), fuse.CacheSymlinks())
+	}
+	conn, err := fuse.Mount(mountpoint, mountOpts...)
 	if err != nil {
 		return fmt.Errorf("fuse.Mount %q: %w", mountpoint, err)
+	}
+	if opts.OnReady != nil {
+		opts.OnReady()
 	}
 
 	// The mount's own context is not ctx: a read of a file still held open runs on it, and
@@ -70,6 +95,7 @@ func Mount(ctx context.Context, vol *vfs.Volume, mountpoint string) error {
 	base, end := context.WithCancel(context.WithoutCancel(ctx))
 	defer end()
 	sess := newSession(base, vol)
+	sess.settings = settings
 	served := make(chan error, 1)
 	go func() { served <- bzfs.New(conn, nil).Serve(&root{s: sess}) }()
 	var serveErr error
@@ -105,8 +131,9 @@ func detach(mountpoint string) error {
 // own context. It is built only by newSession, which refuses a nil context: the work of a
 // read runs on base, and a store client panics on a nil parent the first time it is used.
 type session struct {
-	vol  *vfs.Volume
-	base context.Context
+	vol      *vfs.Volume
+	base     context.Context
+	settings ProfileSettings
 
 	mu    sync.Mutex
 	nodes map[vfs.InodeID]*node // the nodes the kernel holds, by inode
@@ -116,7 +143,7 @@ func newSession(base context.Context, vol *vfs.Volume) *session {
 	if base == nil || vol == nil {
 		panic("mount: a session needs a context and a Volume")
 	}
-	return &session{vol: vol, base: base}
+	return &session{vol: vol, base: base, settings: ProfileDefault.Settings()}
 }
 
 // root is the file system.
@@ -239,6 +266,7 @@ func (n *node) Attr(ctx context.Context, a *fuse.Attr) error {
 		return errno(err)
 	}
 	attr(a, in)
+	a.Valid = n.s.settings.AttrTTL
 	return nil
 }
 
@@ -291,6 +319,13 @@ func (n *node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 		return nil, nil, errno(err)
 	}
 	attr(&resp.Attr, in)
+	resp.Attr.Valid = n.s.settings.AttrTTL
+	resp.EntryValid = n.s.settings.EntryTTL
+	if n.s.settings.DirectIO {
+		resp.Flags |= fuse.OpenDirectIO
+	} else if n.s.settings.KeepCache {
+		resp.Flags |= fuse.OpenKeepCache
+	}
 	return n.s.node(in.ID), n.s.handle(f), nil
 }
 
@@ -415,6 +450,11 @@ func (n *node) Open(ctx context.Context, req *fuse.OpenRequest, resp *fuse.OpenR
 	f, err := n.s.vol.Open(ctx, n.ino)
 	if err != nil {
 		return nil, errno(err)
+	}
+	if n.s.settings.DirectIO {
+		resp.Flags |= fuse.OpenDirectIO
+	} else if n.s.settings.KeepCache {
+		resp.Flags |= fuse.OpenKeepCache
 	}
 	return n.s.handle(f), nil
 }

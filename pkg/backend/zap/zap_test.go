@@ -5,15 +5,20 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/md5"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"math/big"
 	"net"
+	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -580,5 +585,368 @@ func TestZAPLargeConditionalRefused(t *testing.T) {
 	}
 	if n := h.requests.Load() - before; n != 0 {
 		t.Fatalf("refused conditional write sent %d RPCs, want 0", n)
+	}
+}
+
+type purePQPKI struct {
+	caCert     *x509.Certificate
+	caPool     *x509.CertPool
+	serverCert tls.Certificate
+	clientCert tls.Certificate
+	caFile     string
+	certFile   string
+	keyFile    string
+}
+
+func mintMLDSA65PKI(t *testing.T, serverDNS string) purePQPKI {
+	t.Helper()
+	dir := t.TempDir()
+
+	caKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatalf("mldsa.GenerateKey(CA): %v", err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "hanzo-vfs-purepq-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.Public(), caKey)
+	if err != nil {
+		t.Fatalf("CreateCertificate(CA): %v", err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatalf("ParseCertificate(CA): %v", err)
+	}
+	caPool := x509.NewCertPool()
+	caPool.AddCert(caCert)
+
+	caFile := filepath.Join(dir, "ca.crt")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mintLeaf := func(serial int64, cn string, eku x509.ExtKeyUsage, dnsNames []string) (tls.Certificate, []byte, []byte) {
+		k, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatalf("mldsa.GenerateKey(%s): %v", cn, err)
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(serial),
+			Subject:      pkix.Name{CommonName: cn},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(24 * time.Hour),
+			KeyUsage:     x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{eku},
+			DNSNames:     dnsNames,
+			IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, k.Public(), caKey)
+		if err != nil {
+			t.Fatalf("CreateCertificate(%s): %v", cn, err)
+		}
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatalf("ParseCertificate(%s): %v", cn, err)
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(k)
+		if err != nil {
+			t.Fatalf("MarshalPKCS8PrivateKey(%s): %v", cn, err)
+		}
+		certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}, certPEM, keyPEM
+	}
+
+	srvCert, _, _ := mintLeaf(2, serverDNS, x509.ExtKeyUsageServerAuth, []string{"localhost", serverDNS})
+	cliCert, cliCertPEM, cliKeyPEM := mintLeaf(3, "vfs-client.zt", x509.ExtKeyUsageClientAuth, []string{"vfs-client.zt"})
+
+	certFile := filepath.Join(dir, "client.crt")
+	keyFile := filepath.Join(dir, "client.key")
+	if err := os.WriteFile(certFile, cliCertPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, cliKeyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	return purePQPKI{
+		caCert:     caCert,
+		caPool:     caPool,
+		serverCert: srvCert,
+		clientCert: cliCert,
+		caFile:     caFile,
+		certFile:   certFile,
+		keyFile:    keyFile,
+	}
+}
+
+func startPurePQmTLSServer(t *testing.T, bucket string, pki purePQPKI) (*memHandler, string) {
+	t.Helper()
+	h := newMemHandler(bucket)
+	srv, err := transport.ListenCallPurePQ("tcp", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{pki.serverCert},
+		ClientCAs:    pki.caPool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+	}, objectwire.CallHandlerHanzoS3Object(h))
+	if err != nil {
+		t.Fatalf("ListenCallPurePQ: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	return h, srv.Addr().String()
+}
+
+func TestZAPPurePQmTLSURL(t *testing.T) {
+	pki := mintMLDSA65PKI(t, "s3-ha.zt")
+	_, addr := startPurePQmTLSServer(t, "hanzo-vfs", pki)
+
+	q := url.Values{
+		"ca":          {pki.caFile},
+		"cert":        {pki.certFile},
+		"key":         {pki.keyFile},
+		"server_name": {"s3-ha.zt"},
+		"lanes":       {"4"},
+	}
+
+	for _, scheme := range []string{"zap+pq", "s3+zap"} {
+		t.Run(scheme, func(t *testing.T) {
+			raw := fmt.Sprintf("%s://%s/hanzo-vfs/sql?%s", scheme, addr, q.Encode())
+			be, err := backend.Open(context.Background(), raw)
+			if err != nil {
+				t.Fatalf("backend.Open(%s): %v", scheme, err)
+			}
+			defer be.Close()
+
+			if got := be.String(); got != "zap://hanzo-vfs/sql" {
+				t.Fatalf("String() = %q, want zap://hanzo-vfs/sql", got)
+			}
+			zb := be.(*zapBackend)
+			st := zb.TLSState()
+			if st == nil || st.Version != tls.VersionTLS13 || st.CurveID != tls.MLKEM1024 {
+				t.Fatalf("expected TLS 1.3 + MLKEM1024, got %+v", st)
+			}
+			if err := zb.VerifyPurePQ(); err != nil {
+				t.Fatalf("VerifyPurePQ failed: %v", err)
+			}
+
+			ctx := context.Background()
+			payload := []byte("pure-pq-binary-zap-payload-0123456789")
+			v1, err := be.PutIfAbsent(ctx, "head-"+scheme, payload)
+			if err != nil || v1 == "" {
+				t.Fatalf("PutIfAbsent: %q, %v", v1, err)
+			}
+			if _, err := be.PutIfAbsent(ctx, "head-"+scheme, []byte("dup")); !errors.Is(err, backend.ErrConflict) {
+				t.Fatalf("duplicate PutIfAbsent = %v, want ErrConflict", err)
+			}
+			got, v2, err := be.Get(ctx, "head-"+scheme, 1024)
+			if err != nil || string(got) != string(payload) || v2 != v1 {
+				t.Fatalf("Get = (%q, %q, %v)", got, v2, err)
+			}
+			part, err := be.GetRange(ctx, "head-"+scheme, 8, 10)
+			if err != nil || string(part) != string(payload[8:18]) {
+				t.Fatalf("GetRange = (%q, %v), want %q", part, err, payload[8:18])
+			}
+			sz, err := be.Stat(ctx, "head-"+scheme)
+			if err != nil || sz != int64(len(payload)) {
+				t.Fatalf("Stat = (%d, %v), want %d", sz, err, len(payload))
+			}
+
+			objs, errCh := be.List(ctx, "head-")
+			var found bool
+			for o := range objs {
+				if o.Key == "head-"+scheme && o.Size == int64(len(payload)) {
+					found = true
+				}
+			}
+			if err := <-errCh; err != nil {
+				t.Fatalf("List err: %v", err)
+			}
+			if !found {
+				t.Fatalf("List did not return head-%s", scheme)
+			}
+			if err := be.Delete(ctx, "head-"+scheme); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if _, _, err := be.Get(ctx, "head-"+scheme, 1024); !errors.Is(err, backend.ErrNotFound) {
+				t.Fatalf("Get after Delete = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
+func TestZAPPurePQConforms(t *testing.T) {
+	pki := mintMLDSA65PKI(t, "s3-ha.zt")
+	storetest.Run(t, func(t *testing.T) backend.Backend {
+		_, addr := startPurePQmTLSServer(t, "hanzo-vfs", pki)
+		q := url.Values{
+			"ca":          {pki.caFile},
+			"cert":        {pki.certFile},
+			"key":         {pki.keyFile},
+			"server_name": {"s3-ha.zt"},
+		}
+		be, err := backend.Open(context.Background(), fmt.Sprintf("zap+pq://%s/hanzo-vfs/conforms?%s", addr, q.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = be.Close() })
+		return be
+	})
+}
+
+func TestZAPPurePQCARejectionAndSecurity(t *testing.T) {
+	goodPKI := mintMLDSA65PKI(t, "s3-ha.zt")
+	otherPKI := mintMLDSA65PKI(t, "s3-ha.zt")
+	_, addr := startPurePQmTLSServer(t, "hanzo-vfs", goodPKI)
+	ctx := context.Background()
+
+	// 1. Untrusted CA rejects server certificate.
+	badCA := fmt.Sprintf("zap+pq://%s/hanzo-vfs/sql?ca=%s&cert=%s&key=%s&server_name=s3-ha.zt",
+		addr, url.QueryEscape(otherPKI.caFile), url.QueryEscape(goodPKI.certFile), url.QueryEscape(goodPKI.keyFile))
+	if _, err := backend.Open(ctx, badCA); err == nil {
+		t.Fatal("expected untrusted CA to reject server certificate")
+	}
+
+	// 2. Server rejects client certificate signed by untrusted CA (mTLS).
+	badClient := fmt.Sprintf("zap+pq://%s/hanzo-vfs/sql?ca=%s&cert=%s&key=%s&server_name=s3-ha.zt",
+		addr, url.QueryEscape(goodPKI.caFile), url.QueryEscape(otherPKI.certFile), url.QueryEscape(otherPKI.keyFile))
+	if be, err := backend.Open(ctx, badClient); err == nil {
+		// In TLS 1.3 the server's client-cert alert arrives on the first read/RPC.
+		_, _, callErr := be.Get(ctx, "probe", 64)
+		_ = be.Close()
+		if callErr == nil {
+			t.Fatal("expected server to reject untrusted mTLS client certificate")
+		}
+	}
+
+	// 3. InsecureSkipVerify is unconditionally forbidden.
+	if _, err := New(Config{
+		Endpoint:   addr,
+		Bucket:     "hanzo-vfs",
+		PurePQ:     true,
+		ServerName: "s3-ha.zt",
+		TLSConfig:  &tls.Config{RootCAs: goodPKI.caPool, InsecureSkipVerify: true},
+	}); err == nil || !strings.Contains(err.Error(), "InsecureSkipVerify") {
+		t.Fatalf("expected InsecureSkipVerify refusal, got %v", err)
+	}
+
+	// 4. zap+pq:// and s3+zap:// refuse insecure=1 and missing ca=.
+	for _, scheme := range []string{"zap+pq", "s3+zap"} {
+		if _, err := backend.Open(ctx, fmt.Sprintf("%s://%s/hanzo-vfs/sql?insecure=1", scheme, addr)); err == nil {
+			t.Fatalf("%s accepted insecure=1", scheme)
+		}
+		if _, err := backend.Open(ctx, fmt.Sprintf("%s://%s/hanzo-vfs/sql?server_name=s3-ha.zt", scheme, addr)); err == nil {
+			t.Fatalf("%s accepted missing ca=", scheme)
+		}
+		if _, err := backend.Open(ctx, fmt.Sprintf("%s://ak:TopSecret@%s/hanzo-vfs/sql?ca=%s", scheme, addr, url.QueryEscape(goodPKI.caFile))); err == nil || strings.Contains(err.Error(), "TopSecret") {
+			t.Fatalf("%s credential refusal failed or leaked: %v", scheme, err)
+		}
+	}
+
+	// 5. Mismatched cert without key is refused.
+	if _, err := backend.Open(ctx, fmt.Sprintf("zap+pq://%s/hanzo-vfs/sql?ca=%s&cert=%s",
+		addr, url.QueryEscape(goodPKI.caFile), url.QueryEscape(goodPKI.certFile))); err == nil {
+		t.Fatal("expected cert without key to fail")
+	}
+
+	// 6. Pure-PQ rejects a classical ECDSA P-256 server cert even when trusted by CA.
+	ecCert, ecPool := selfSignedCert(t)
+	h := newMemHandler("hanzo-vfs")
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", transport.PQTLSConfig(&tls.Config{
+		Certificates: []tls.Certificate{ecCert},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecSrv := transport.ServeCall(ln, objectwire.CallHandlerHanzoS3Object(h))
+	defer ecSrv.Close()
+	if _, err := New(Config{
+		Endpoint:   ecSrv.Addr().String(),
+		Bucket:     "hanzo-vfs",
+		PurePQ:     true,
+		ServerName: "vfs-zap.test",
+		TLSConfig:  &tls.Config{RootCAs: ecPool, Certificates: []tls.Certificate{goodPKI.clientCert}},
+	}); err == nil {
+		t.Fatal("expected Pure-PQ to reject classical ECDSA P-256 server certificate")
+	}
+}
+
+func TestZAPPurePQConcurrentThroughputAndCancel(t *testing.T) {
+	pki := mintMLDSA65PKI(t, "s3-ha.zt")
+	_, addr := startPurePQmTLSServer(t, "hanzo-vfs", pki)
+
+	be, err := New(Config{
+		Endpoint:       addr,
+		Bucket:         "hanzo-vfs",
+		Prefix:         "kv",
+		PurePQ:         true,
+		CAFile:         pki.caFile,
+		CertFile:       pki.certFile,
+		KeyFile:        pki.keyFile,
+		ServerName:     "s3-ha.zt",
+		Lanes:          4,
+		RequestTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New Pure-PQ striped: %v", err)
+	}
+	defer be.Close()
+
+	// Pre-canceled context must fail immediately without touching server.
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := be.Get(cctx, "any", 64); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Get = %v, want context.Canceled", err)
+	}
+
+	ctx := context.Background()
+	const workers = 16
+	var wins, conflicts atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range workers {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			<-start
+			// Race create-only CAS on shared key.
+			_, err := be.PutIfAbsent(ctx, "leader", []byte(fmt.Sprintf("node-%d", id)))
+			switch {
+			case err == nil:
+				wins.Add(1)
+			case errors.Is(err, backend.ErrConflict):
+				conflicts.Add(1)
+			default:
+				t.Errorf("worker %d PutIfAbsent: %v", id, err)
+			}
+			// Concurrent per-worker Put/Get/GetRange/Stat throughput over 4 Pure-PQ lanes.
+			key := fmt.Sprintf("pack/00/obj-%02d", id)
+			body := []byte(strings.Repeat(fmt.Sprintf("w%02d-", id), 512))
+			if err := be.Put(ctx, key, body); err != nil {
+				t.Errorf("worker %d Put: %v", id, err)
+				return
+			}
+			got, _, err := be.Get(ctx, key, int64(len(body)))
+			if err != nil || string(got) != string(body) {
+				t.Errorf("worker %d Get mismatch: err=%v len=%d", id, err, len(got))
+			}
+			rng, err := be.GetRange(ctx, key, 16, 64)
+			if err != nil || string(rng) != string(body[16:80]) {
+				t.Errorf("worker %d GetRange mismatch: err=%v", id, err)
+			}
+			sz, err := be.Stat(ctx, key)
+			if err != nil || sz != int64(len(body)) {
+				t.Errorf("worker %d Stat = (%d, %v)", id, sz, err)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if wins.Load() != 1 || conflicts.Load() != workers-1 {
+		t.Fatalf("Pure-PQ PutIfAbsent race: wins=%d conflicts=%d, want 1/%d", wins.Load(), conflicts.Load(), workers-1)
 	}
 }

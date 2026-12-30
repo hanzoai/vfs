@@ -35,26 +35,45 @@ import (
 	"hanzo.ai/vfs"
 )
 
+// FUSESupported reports whether this binary was built with kernel FUSE mount support.
+func FUSESupported() bool { return true }
+
 // Mount mounts vol at mountpoint and serves until ctx is cancelled or the kernel
 // unmounts it, then flushes the Volume. The caller owns vol and closes it.
 func Mount(ctx context.Context, vol *vfs.Volume, mountpoint string) error {
+	return MountWithOptions(ctx, vol, mountpoint, Options{})
+}
+
+// MountWithOptions mounts vol at mountpoint applying the workload cache profile
+// and optional readiness callback in opts.
+func MountWithOptions(ctx context.Context, vol *vfs.Volume, mountpoint string, opts Options) error {
 	if vol == nil {
 		return errors.New("mount: Volume required")
 	}
 	if mountpoint == "" {
 		return errors.New("mount: mountpoint required")
 	}
-	srv := newServer(vol)
+	settings, err := opts.resolve()
+	if err != nil {
+		return err
+	}
+	srv := newServer(vol, settings)
 	mfs, err := fuse.Mount(mountpoint, fuseutil.NewFileSystemServer(srv), &fuse.MountConfig{
 		FSName:                    "vfs",
 		Subtype:                   "hanzovfs",
 		ReadOnly:                  false,
-		EnableNoOpenSupport:       true,
+		DisableWritebackCaching:   !settings.WritebackCache,
+		EnableAsyncReads:          settings.AsyncRead,
+		EnableParallelDirOps:      settings.ParallelDirops,
+		EnableNoOpenSupport:       !settings.DirectIO,
 		EnableNoOpendirSupport:    true,
 		DisableDefaultPermissions: false,
 	})
 	if err != nil {
 		return fmt.Errorf("fuse.Mount %q: %w", mountpoint, err)
+	}
+	if opts.OnReady != nil {
+		opts.OnReady()
 	}
 	joined := make(chan error, 1)
 	go func() { joined <- mfs.Join(context.Background()) }()
@@ -79,15 +98,16 @@ func detach(mountpoint string) error {
 // root at 1.
 type server struct {
 	fuseutil.NotImplementedFileSystem
-	vol *vfs.Volume
+	vol      *vfs.Volume
+	settings ProfileSettings
 
 	mu      sync.Mutex
 	next    fuseops.HandleID
 	handles map[fuseops.HandleID]*vfs.File
 }
 
-func newServer(vol *vfs.Volume) *server {
-	return &server{vol: vol, next: 1, handles: map[fuseops.HandleID]*vfs.File{}}
+func newServer(vol *vfs.Volume, settings ProfileSettings) *server {
+	return &server{vol: vol, settings: settings, next: 1, handles: map[fuseops.HandleID]*vfs.File{}}
 }
 
 // attrs is the kernel's view of an inode. An inode with no owner of its own belongs to
@@ -107,11 +127,11 @@ func attrs(in vfs.Inode) fuseops.InodeAttributes {
 // creator is who made the request, as the owner of what it creates.
 func creator(c fuseops.OpContext) vfs.Option { return vfs.Owner(c.Uid, uint32(os.Getgid())) }
 
-func entry(in vfs.Inode) fuseops.ChildInodeEntry {
-	exp := time.Now().Add(time.Second)
+func (s *server) entry(in vfs.Inode) fuseops.ChildInodeEntry {
+	now := time.Now()
 	return fuseops.ChildInodeEntry{
 		Child: fuseops.InodeID(in.ID), Attributes: attrs(in),
-		AttributesExpiration: exp, EntryExpiration: exp,
+		AttributesExpiration: now.Add(s.settings.AttrTTL), EntryExpiration: now.Add(s.settings.EntryTTL),
 	}
 }
 
@@ -122,7 +142,7 @@ func (s *server) LookUpInode(ctx context.Context, op *fuseops.LookUpInodeOp) err
 	if err != nil {
 		return errno(err)
 	}
-	op.Entry = entry(in)
+	op.Entry = s.entry(in)
 	return nil
 }
 
@@ -134,7 +154,7 @@ func (s *server) GetInodeAttributes(ctx context.Context, op *fuseops.GetInodeAtt
 		return errno(err)
 	}
 	op.Attributes = attrs(in)
-	op.AttributesExpiration = time.Now().Add(time.Second)
+	op.AttributesExpiration = time.Now().Add(s.settings.AttrTTL)
 	return nil
 }
 
@@ -169,7 +189,7 @@ func (s *server) SetInodeAttributes(ctx context.Context, op *fuseops.SetInodeAtt
 		return errno(err)
 	}
 	op.Attributes = attrs(in)
-	op.AttributesExpiration = time.Now().Add(time.Second)
+	op.AttributesExpiration = time.Now().Add(s.settings.AttrTTL)
 	return nil
 }
 
@@ -179,7 +199,7 @@ func (s *server) MkDir(ctx context.Context, op *fuseops.MkDirOp) error {
 	if err != nil {
 		return errno(err)
 	}
-	op.Entry = entry(in)
+	op.Entry = s.entry(in)
 	return nil
 }
 
@@ -193,7 +213,7 @@ func (s *server) CreateFile(ctx context.Context, op *fuseops.CreateFileOp) error
 	if err != nil {
 		return errno(err)
 	}
-	op.Entry = entry(in)
+	op.Entry = s.entry(in)
 	op.Handle = s.add(f)
 	return nil
 }
@@ -211,7 +231,7 @@ func (s *server) CreateLink(ctx context.Context, op *fuseops.CreateLinkOp) error
 	if err != nil {
 		return errno(err)
 	}
-	op.Entry = entry(in)
+	op.Entry = s.entry(in)
 	return nil
 }
 
@@ -221,7 +241,7 @@ func (s *server) CreateSymlink(ctx context.Context, op *fuseops.CreateSymlinkOp)
 	if err != nil {
 		return errno(err)
 	}
-	op.Entry = entry(in)
+	op.Entry = s.entry(in)
 	return nil
 }
 
@@ -239,7 +259,7 @@ func (s *server) MkNode(ctx context.Context, op *fuseops.MkNodeOp) error {
 	if err != nil {
 		return errno(err)
 	}
-	op.Entry = entry(in)
+	op.Entry = s.entry(in)
 	return nil
 }
 
@@ -331,7 +351,8 @@ func (s *server) OpenFile(ctx context.Context, op *fuseops.OpenFileOp) error {
 		return errno(err)
 	}
 	op.Handle = s.add(f)
-	op.KeepPageCache = false
+	op.KeepPageCache = s.settings.KeepCache
+	op.UseDirectIO = s.settings.DirectIO
 	return nil
 }
 

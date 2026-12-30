@@ -92,9 +92,14 @@ const (
 	initAsyncRead      = 1 << 0
 	initBigWrites      = 1 << 5
 	initAsyncDIO       = 1 << 15
+	initWritebackCache = 1 << 16
 	initParallelDirops = 1 << 18
 	initMaxPages       = 1 << 22
 	initWant           = initAsyncRead | initBigWrites | initAsyncDIO | initParallelDirops | initMaxPages
+
+	// OPEN/CREATE response flags (include/uapi/linux/fuse.h).
+	fopenDirectIO  = 1 << 0
+	fopenKeepCache = 1 << 1
 
 	// SETATTR's valid bits.
 	fattrMode     = 1 << 0
@@ -107,10 +112,6 @@ const (
 	fattrMtimeNow = 1 << 8
 )
 
-// valid is how long the kernel may keep a name or attributes before it asks again. Only
-// this server changes the Volume, but more than one guest may share it.
-const valid = time.Second
-
 var ne = binary.NativeEndian
 
 // Serve listens on the Unix socket at path, made readable and writable by this user
@@ -118,8 +119,18 @@ var ne = binary.NativeEndian
 // the clients' connections and publishes what they wrote (finish). The caller owns vol
 // and closes it. A socket left at path by an earlier server is replaced.
 func Serve(ctx context.Context, vol *vfs.Volume, path string) error {
+	return ServeWithOptions(ctx, vol, path, Options{})
+}
+
+// ServeWithOptions is like Serve, applying workload cache profile settings and
+// optional readiness notification from opts.
+func ServeWithOptions(ctx context.Context, vol *vfs.Volume, path string, opts Options) error {
 	if vol == nil {
 		return errors.New("serve: Volume required")
+	}
+	settings, err := opts.resolve()
+	if err != nil {
+		return err
 	}
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSocket != 0 {
 		_ = os.Remove(path)
@@ -131,6 +142,9 @@ func Serve(ctx context.Context, vol *vfs.Volume, path string) error {
 	if err := os.Chmod(path, 0o600); err != nil {
 		ln.Close()
 		return fmt.Errorf("serve: %w", err)
+	}
+	if opts.OnReady != nil {
+		opts.OnReady()
 	}
 	// The clients' work runs on a context of its own: the end of ctx closes their
 	// connections, and what they asked for before is finished and answered.
@@ -165,7 +179,7 @@ func Serve(ctx context.Context, vol *vfs.Volume, path string) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := newClient(base, vol).serve(c); err != nil {
+			if err := newClient(base, vol, settings).serve(c); err != nil {
 				fmt.Fprintf(os.Stderr, "vfs serve: %v\n", err)
 			}
 			c.Close()
@@ -181,8 +195,9 @@ func Serve(ctx context.Context, vol *vfs.Volume, path string) error {
 // client is one connection: its open files and directories, and the writer its replies
 // share.
 type client struct {
-	vol  *vfs.Volume
-	base context.Context
+	vol      *vfs.Volume
+	base     context.Context
+	settings ProfileSettings
 
 	mu    sync.Mutex
 	files map[uint64]*vfs.File
@@ -199,8 +214,8 @@ type dirent struct {
 	typ  uint32
 }
 
-func newClient(base context.Context, vol *vfs.Volume) *client {
-	return &client{vol: vol, base: base, files: map[uint64]*vfs.File{}, dirs: map[uint64][]dirent{}}
+func newClient(base context.Context, vol *vfs.Volume, settings ProfileSettings) *client {
+	return &client{vol: vol, base: base, settings: settings, files: map[uint64]*vfs.File{}, dirs: map[uint64][]dirent{}}
 }
 
 // serve reads requests until the connection ends, answers each on its own goroutine,
@@ -346,6 +361,30 @@ func (a *args) name() string {
 	return ""
 }
 
+func (c *client) initFlags() uint32 {
+	var want uint32 = initBigWrites | initAsyncDIO | initMaxPages
+	if c.settings.AsyncRead {
+		want |= initAsyncRead
+	}
+	if c.settings.WritebackCache {
+		want |= initWritebackCache
+	}
+	if c.settings.ParallelDirops {
+		want |= initParallelDirops
+	}
+	return want
+}
+
+func (c *client) openFlags() uint32 {
+	var flags uint32
+	if c.settings.DirectIO {
+		flags |= fopenDirectIO
+	} else if c.settings.KeepCache {
+		flags |= fopenKeepCache
+	}
+	return flags
+}
+
 func (c *client) init(b []byte) ([]byte, error) {
 	a := args{b: b}
 	major, minor, readahead, flags := a.u32(), a.u32(), a.u32(), a.u32()
@@ -356,9 +395,9 @@ func (c *client) init(b []byte) ([]byte, error) {
 	out = ne.AppendUint32(out, protoMajor)
 	out = ne.AppendUint32(out, min(minor, protoMinor))
 	out = ne.AppendUint32(out, readahead)
-	out = ne.AppendUint32(out, flags&initWant)
-	out = ne.AppendUint16(out, 64) // max_background
-	out = ne.AppendUint16(out, 48) // congestion_threshold
+	out = ne.AppendUint32(out, flags&c.initFlags())
+	out = ne.AppendUint16(out, c.settings.MaxBackground)
+	out = ne.AppendUint16(out, c.settings.CongestionThreshold)
 	out = ne.AppendUint32(out, maxWrite)
 	out = ne.AppendUint32(out, 1) // time_gran: nanoseconds
 	out = ne.AppendUint16(out, maxPages)
@@ -376,13 +415,13 @@ func (c *client) handle(h inHeader, b []byte) ([]byte, error) {
 		if a.bad {
 			return nil, syscall.EINVAL
 		}
-		return named(vol.Lookup(ctx, ino, name))
+		return c.named(vol.Lookup(ctx, ino, name))
 	case opGetattr:
 		in, err := vol.Stat(ctx, ino)
 		if err != nil {
 			return nil, err
 		}
-		return attrOut(in), nil
+		return c.attrOut(in), nil
 	case opSetattr:
 		return c.setattr(ctx, ino, a)
 	case opReadlink:
@@ -393,7 +432,7 @@ func (c *client) handle(h inHeader, b []byte) ([]byte, error) {
 		if a.bad {
 			return nil, syscall.EINVAL
 		}
-		return named(vol.Symlink(ctx, ino, name, target, who))
+		return c.named(vol.Symlink(ctx, ino, name, target, who))
 	case opMknod:
 		mode := a.u32()
 		a.skip(12) // rdev, umask, padding
@@ -401,7 +440,7 @@ func (c *client) handle(h inHeader, b []byte) ([]byte, error) {
 		if a.bad {
 			return nil, syscall.EINVAL
 		}
-		return named(vol.Mknod(ctx, ino, name, fileMode(mode), who))
+		return c.named(vol.Mknod(ctx, ino, name, fileMode(mode), who))
 	case opMkdir:
 		mode := a.u32()
 		a.skip(4) // umask: the kernel has applied it
@@ -409,7 +448,7 @@ func (c *client) handle(h inHeader, b []byte) ([]byte, error) {
 		if a.bad {
 			return nil, syscall.EINVAL
 		}
-		return named(vol.Mkdir(ctx, ino, name, fileMode(mode)&(fs.ModePerm|fs.ModeSetgid|fs.ModeSticky), who))
+		return c.named(vol.Mkdir(ctx, ino, name, fileMode(mode)&(fs.ModePerm|fs.ModeSetgid|fs.ModeSticky), who))
 	case opUnlink, opRmdir:
 		name := a.name()
 		if a.bad {
@@ -434,7 +473,7 @@ func (c *client) handle(h inHeader, b []byte) ([]byte, error) {
 		if a.bad {
 			return nil, syscall.EINVAL
 		}
-		return named(vol.Link(ctx, vfs.InodeID(old), ino, name))
+		return c.named(vol.Link(ctx, vfs.InodeID(old), ino, name))
 	case opOpen:
 		flags := a.u32()
 		if a.bad {
@@ -452,7 +491,7 @@ func (c *client) handle(h inHeader, b []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return openOut(c.add(f)), nil
+		return openOut(c.add(f), c.openFlags()), nil
 	case opCreate:
 		flags, mode := a.u32(), a.u32()
 		a.skip(8) // umask, open_flags
@@ -464,7 +503,7 @@ func (c *client) handle(h inHeader, b []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return append(entryOut(in), openOut(c.add(f))...), nil
+		return append(c.entryOut(in), openOut(c.add(f), c.openFlags())...), nil
 	case opRead:
 		fh, off, size := a.u64(), a.u64(), a.u32()
 		f := c.file(fh)
@@ -523,7 +562,7 @@ func (c *client) handle(h inHeader, b []byte) ([]byte, error) {
 		defer c.mu.Unlock()
 		c.next++
 		c.dirs[c.next] = nil
-		return openOut(c.next), nil
+		return openOut(c.next, 0), nil
 	case opReaddir:
 		return c.readdir(ctx, ino, a)
 	case opReleasedir:
@@ -602,7 +641,7 @@ func (c *client) setattr(ctx context.Context, ino vfs.InodeID, a *args) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	return attrOut(in), nil
+	return c.attrOut(in), nil
 }
 
 // readdir answers from the listing taken when the directory was read from offset 0: an
@@ -673,34 +712,47 @@ func (c *client) file(fh uint64) *vfs.File {
 }
 
 // named is fuse_entry_out for an inode, or the error.
-func named(in vfs.Inode, err error) ([]byte, error) {
+func (c *client) named(in vfs.Inode, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return entryOut(in), nil
+	return c.entryOut(in), nil
 }
 
-func entryOut(in vfs.Inode) []byte {
+func ttlSplit(d time.Duration) (sec uint64, nsec uint32) {
+	if d <= 0 {
+		return 0, 0
+	}
+	return uint64(d / time.Second), uint32(d % time.Second)
+}
+
+func (c *client) entryOut(in vfs.Inode) []byte {
+	es, ens := ttlSplit(c.settings.EntryTTL)
+	as, ans := ttlSplit(c.settings.AttrTTL)
 	out := make([]byte, 0, 128)
 	out = ne.AppendUint64(out, uint64(in.ID))
 	out = ne.AppendUint64(out, 0) // generation: an inode number is not reused
-	out = ne.AppendUint64(out, uint64(valid/time.Second))
-	out = ne.AppendUint64(out, uint64(valid/time.Second))
-	out = ne.AppendUint32(out, 0)
-	out = ne.AppendUint32(out, 0)
+	out = ne.AppendUint64(out, es)
+	out = ne.AppendUint64(out, as)
+	out = ne.AppendUint32(out, ens)
+	out = ne.AppendUint32(out, ans)
 	return appendAttr(out, in)
 }
 
-func attrOut(in vfs.Inode) []byte {
+func (c *client) attrOut(in vfs.Inode) []byte {
+	as, ans := ttlSplit(c.settings.AttrTTL)
 	out := make([]byte, 0, 104)
-	out = ne.AppendUint64(out, uint64(valid/time.Second))
-	out = ne.AppendUint32(out, 0)
+	out = ne.AppendUint64(out, as)
+	out = ne.AppendUint32(out, ans)
 	out = ne.AppendUint32(out, 0)
 	return appendAttr(out, in)
 }
 
-func openOut(fh uint64) []byte {
-	return ne.AppendUint64(ne.AppendUint64(nil, fh), 0) // fh, open_flags and padding
+func openOut(fh uint64, flags uint32) []byte {
+	out := make([]byte, 0, 16)
+	out = ne.AppendUint64(out, fh)
+	out = ne.AppendUint32(out, flags)
+	return ne.AppendUint32(out, 0) // padding
 }
 
 // appendAttr appends fuse_attr.
