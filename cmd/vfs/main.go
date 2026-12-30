@@ -476,11 +476,12 @@ A backup is a copy to another place; a restore is a copy of the backup to a new 
 	mountCmd.Flags().StringVar(&mountProfile, "profile", string(mount.ProfileDefault), "workload cache profile: default, direct (DBs), or writeback (git/builds)")
 
 	serveCmd := registerServeCommand(root, ctx, stdin, stdout, &backendURL, &round, &cache, &journal, &capacity, configWithProfile)
+	streamCmd := registerStreamCommand(ctx, stdin, stdout, &backendURL, &round)
 
-	for _, c := range []*cobra.Command{put, mountCmd, reseal, serveCmd} {
+	for _, c := range []*cobra.Command{put, mountCmd, reseal, serveCmd, streamCmd} {
 		c.Flags().Uint64Var(&round, "round", 0, "the Round to claim the Volume at; must exceed the last one used")
 	}
-	root.AddCommand(keygen, initCmd, put, get, ls, stats, reseal, copyCmd, gcCmd, mountCmd, serveCmd)
+	root.AddCommand(keygen, initCmd, put, get, ls, stats, reseal, copyCmd, gcCmd, mountCmd, serveCmd, streamCmd)
 	return root.ExecuteContext(ctx)
 }
 
