@@ -1,8 +1,10 @@
 <p align="center"><img src=".github/hero.svg" alt="vfs" width="880"></p>
 
-# vfs
+# Hanzo VFS
 
 [![Open in Hanzo](https://hanzo.app/badges/open-in-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/hanzoai/vfs&ref=main&action=open) [![Edit with Hanzo](https://hanzo.app/badges/edit-with-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/hanzoai/vfs&ref=main&action=edit) [![Deploy with Hanzo](https://hanzo.app/badges/deploy-with-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/hanzoai/vfs&ref=main&action=deploy)
+
+**[Website](https://hanzo.ai/vfs)** · **[Documentation](https://docs.hanzo.ai/docs/vfs)** · **[Hanzo Platform](https://platform.hanzo.ai)**
 
 A filesystem on an object store, sealed with a post-quantum key. A **Volume** is a
 prefix of a bucket (or a directory): the engine behind a Hanzo Disk.
@@ -17,12 +19,20 @@ prefix of a bucket (or a directory): the engine behind a Hanzo Disk.
 - **Sealed**: every object goes through a `Cipher`. The default is `luxfi/age` with a hybrid X25519 + ML-KEM-768 key. The engine never reads a key from a file or the environment, and seals each object to its Volume and place, so one copied in from elsewhere does not open.
 - **Sparse**: a hole stores nothing. Truncating a file to a petabyte and writing a few bytes into it costs a few objects.
 
+## Pure-PQ ZAP & `.zt` Fabric
+
+Hanzo VFS connects directly to Hanzo S3 and microVM guests over zero-copy binary ZAP and dark `.zt` service identities:
+
+- **Pure-PQ ZAP object backend (`zap+pq://` / `zap://`)**: `pkg/backend/zap` speaks native `HanzoS3Object` binary ZAP RPC directly to Hanzo S3 (`s3.zt:18901`) with zero HTTP framing overhead, defaulting to Pure-PQ mTLS 1.3 (`MLKEM1024` + `ML-DSA-65`) verified against the native Hanzo Root CA (`/etc/hanzo/pki/ca.crt`).
+- **Local VM & FUSE sockets (`zap+unix://`, `vfs+unix:`, `zap+vsock://`)**: `vfs serve` serves the FUSE wire protocol directly over a host Unix domain socket (`--mount vfs+unix:/run/vol.sock:/mnt/v:rw`) for `hanzo-vm` virtio-fs guests with zero kernel FUSE mount, while control and microVM guest planes ride `zap+unix://` and `zap+vsock://`.
+- **`.zt` internal service identity (`vfs.zt`, `s3.zt`)**: Volumes resolve and authenticate object backends over dark `.zt` service names inside the Hanzo ZT mesh, pairing transport-layer mTLS with monotone round fencing and post-quantum ciphertext sealing at rest.
+
 ## Quick start
 
 ```bash
 make build
 ./bin/vfs keygen > /tmp/vol.key                       # the Volume key (keep it in a secret store)
-B=file:///tmp/vol                                      # or s3://bucket/prefix?endpoint=host:port
+B=file:///tmp/vol                                      # or zap://bucket/prefix?endpoint=s3.zt:18901
 ./bin/vfs init  --backend $B   < /tmp/vol.key
 echo hello > /tmp/in.txt
 ./bin/vfs put   --backend $B --round 1 /tmp/in.txt /docs/hello.txt < /tmp/vol.key
@@ -73,6 +83,16 @@ go test -race -short -count=1 ./pkg/... ./internal/blake3 ./internal/bufpool ./i
 go test -v -race -count=1 -run TestParaSync .
 ```
 
+## Documentation & Platform
+
+- **Product**: [hanzo.ai/vfs](https://hanzo.ai/vfs)
+- **Docs**: [docs.hanzo.ai/docs/vfs](https://docs.hanzo.ai/docs/vfs)
+- **Console**: [platform.hanzo.ai](https://platform.hanzo.ai)
+
 ## License
 
-Apache 2.0
+Apache 2.0. See [LICENSE](LICENSE).
+
+---
+
+Hanzo AI, Inc. · San Francisco, CA · https://hanzo.ai
