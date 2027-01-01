@@ -1,0 +1,14 @@
+profile,mode,ops,elapsed_ms,userspace_copies,bytes_copied,heap_allocs,boundary_bytes_tx,enable_ndp,note
+hot_seq_1m_loopback,baseline,32,54.838,64,67108864,64,33554944,False,"real AF_INET loopback TCP (host-local simulation, not KVM/gVisor)"
+hot_seq_1m_loopback,vectored,32,44.02,0,0,0,33554944,False,"real AF_INET loopback TCP (host-local simulation, not KVM/gVisor)"
+hot_rand_4k_loopback,baseline,128,6.576,256,1048576,256,526336,False,real AF_INET loopback TCP (4 KiB random cache hits)
+hot_rand_4k_loopback,vectored,128,16.842,0,0,0,526336,False,real AF_INET loopback TCP (4 KiB random cache hits)
+selective_scan_5pct_1m,baseline_encode,32,17.585,64,67108864,64,33554944,True,full 1 MiB payload crosses boundary
+selective_scan_5pct_1m,vectored_encode,32,0.035,0,0,0,33554944,True,full 1 MiB payload crosses boundary
+selective_scan_5pct_1m,ndp_ring_filter,32,18.79,0,0,0,1679872,True,hot-cache boundary copy dominates and selectivity justifies NDP offload
+negative_full_copy_100pct_1m,vectored_encode,32,0.022,0,0,0,33554944,False,selectivity (100.0%) too high for NDP filter benefit
+negative_full_copy_100pct_1m,ndp_ring_filter,32,53.925,0,0,0,33554944,False,selectivity (100.0%) too high for NDP filter benefit
+negative_cold_s3_1m,baseline_encode,8,8.128,16,16777216,16,8388736,False,sha256_proxy_sink=0; modeled_s3=25ms/chunk -> cold backend latency (25.00 ms) dominates boundary copy
+negative_cold_s3_1m,vectored_encode,8,4.273,0,0,0,8388736,False,sha256_proxy_sink=0; modeled_s3=25ms/chunk -> cold backend latency (25.00 ms) dominates boundary copy
+hol_mixed_8x1m_32x4k_model,fifo_c_wmu,32,6.802,0,0,0,8519680,False,meta p50=6753.32us p99=6802.47us max=6805.74us
+hol_mixed_8x1m_32x4k_model,drr_64k,32,0.93,0,0,0,8519680,False,meta p50=881.29us p99=930.44us max=1772.58us
